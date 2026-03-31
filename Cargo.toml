@@ -1,0 +1,8 @@
+[workspace]
+members = [
+    "neia_defaults",
+    "neia_logic",
+    "neia_server",
+    "neia_shared",
+]
+resolver = "2"
