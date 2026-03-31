@@ -1,6 +1,6 @@
 # Neia
 
-A multiplayer game server template built on [renet](https://github.com/lucaspoffo/renet) + [tokio](https://tokio.rs).
+A multiplayer game server template built on [renet](https://github.com/lucaspoffo/renet) + [axum](https://github.com/tokio-rs/axum).
 
 Clone, rename, and build your game on top. Provides lobby management, a plugin/registry system for messages and deltas, and an HTTP control plane out of the box.
 
