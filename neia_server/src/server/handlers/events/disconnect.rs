@@ -17,10 +17,15 @@ pub async fn handle_player_disconnect(
     client_id: u64,
     tick: u64,
 ) {
-    let player_id_opt = {
-        let mut client_map = app_state.server_state.client_map.lock().await;
-        client_map.remove(&client_id)
-    };
+    let player_id_opt = app_state
+        .server_state
+        .client_map
+        .write()
+        .await
+        .remove(&client_id);
+    if let Some(pid) = player_id_opt {
+        app_state.server_state.player_map.write().await.remove(&pid);
+    }
 
     if let Some(player_id) = player_id_opt {
         let mut session_guard = app_state.server_state.session.write().await;

@@ -1,10 +1,14 @@
+use std::borrow::Cow;
+
 use postcard::Error as PostcardError;
 use serde::{Deserialize, Serialize};
 
 /// Wrapper for serializable delta data
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeltaData {
-    pub delta_type: String,
+    /// Static string — zero-allocation on the server send path.
+    /// Deserializes to `Cow::Owned` on the client receive path.
+    pub delta_type: Cow<'static, str>,
     pub data: Vec<u8>,
     #[serde(skip)]
     pub priority: DeltaPriority,
@@ -13,7 +17,7 @@ pub struct DeltaData {
 impl DeltaData {
     pub fn from_delta<D: Delta>(delta: &D) -> Result<Self, PostcardError> {
         Ok(DeltaData {
-            delta_type: delta.delta_type().to_string(),
+            delta_type: Cow::Borrowed(delta.delta_type()),
             data: delta.to_bytes()?,
             priority: delta.priority(),
         })

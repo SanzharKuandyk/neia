@@ -110,7 +110,7 @@ async fn tick_loop(
         all_deltas.append(&mut message_deltas);
         all_deltas.append(&mut session_deltas);
 
-        all_deltas.sort_by_key(|d| d.priority);
+        all_deltas.sort_unstable_by_key(|d| d.priority);
 
         // PHASE 5: Packet Transmission
         {

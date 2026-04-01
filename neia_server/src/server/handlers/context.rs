@@ -9,19 +9,19 @@ use neia_shared::server::response::ServerResponse;
 use neia_shared::server::DeltaData;
 use neia_shared::{ServerError, not_found};
 use hashbrown::HashMap;
-use renet::{ClientId, RenetServer};
+use renet::RenetServer;
 use uuid::Uuid;
 
 use crate::server::sender::{send_err_message, send_message};
 use crate::server::session::GameSession;
 
 pub struct HandlerContext<'a> {
-    gcg: GameConfig,
+    gcg: &'a GameConfig,
     client_id: u64,
     player_id: Uuid,
     server: &'a mut RenetServer,
     game_state: &'a mut GameState,
-    client_map: &'a HashMap<ClientId, Uuid>,
+    player_map: &'a HashMap<Uuid, u64>,
     tick: u64,
     deltas: Vec<DeltaData>,
     plugins: &'a [PluginInfo],
@@ -33,7 +33,7 @@ impl<'a> HandlerContext<'a> {
         player_id: Uuid,
         server: &'a mut RenetServer,
         session: &'a mut GameSession,
-        client_map: &'a HashMap<ClientId, Uuid>,
+        player_map: &'a HashMap<Uuid, u64>,
         tick: u64,
         plugins: &'a [PluginInfo],
     ) -> Result<Self, ServerError> {
@@ -41,9 +41,9 @@ impl<'a> HandlerContext<'a> {
             client_id,
             player_id,
             server,
-            gcg: session.gcg.clone(),
+            gcg: &session.gcg,
             game_state: &mut session.state,
-            client_map,
+            player_map,
             tick,
             deltas: Vec::new(),
             plugins,
@@ -62,12 +62,10 @@ impl<'a> ServerContext for HandlerContext<'a> {
     }
 
     fn cid_by_player_id(&self, player_id: Uuid) -> Result<u64, ServerError> {
-        for (cid, pid) in self.client_map.iter() {
-            if *pid == player_id {
-                return Ok(*cid);
-            }
-        }
-        Err(not_found!("ClientId by player id", player_id))
+        self.player_map
+            .get(&player_id)
+            .copied()
+            .ok_or_else(|| not_found!("ClientId by player id", player_id))
     }
 
     fn player_id(&self) -> Uuid {

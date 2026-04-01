@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use postcard::Error as PostcardError;
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +17,7 @@ pub struct ServerResponse {
 impl ServerResponse {
     pub fn single<D: Delta + 'static>(tick: u64, delta: D) -> Result<Self, PostcardError> {
         let data = delta.to_bytes()?;
-        let delta_type = delta.delta_type().to_string();
+        let delta_type = Cow::Borrowed(delta.delta_type());
         let priority = delta.priority();
         Ok(ServerResponse {
             tick,

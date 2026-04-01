@@ -18,7 +18,10 @@ pub struct ServerState {
     /// To differentiate who is the host.
     pub owner_info: Mutex<OwnerInfo>,
     /// Mapping from connection (client_id) to player_id.
-    pub client_map: Mutex<HashMap<ClientId, Uuid>>,
+    /// RwLock: connect/disconnect writes are rare; message processing reads are frequent.
+    pub client_map: RwLock<HashMap<ClientId, Uuid>>,
+    /// Reverse mapping from player_id to client_id for O(1) lookups.
+    pub player_map: RwLock<HashMap<Uuid, ClientId>>,
     /// Session state (Lobby -> InGame -> Finished).
     pub session: RwLock<SessionState>,
 }
@@ -27,7 +30,8 @@ impl ServerState {
     pub fn new(gcg: GameConfig, lobby_config: LobbyConfig) -> Self {
         Self {
             owner_info: Mutex::new(OwnerInfo::default()),
-            client_map: Mutex::new(HashMap::new()),
+            client_map: RwLock::new(HashMap::new()),
+            player_map: RwLock::new(HashMap::new()),
             session: RwLock::new(SessionState::new_lobby(gcg, lobby_config)),
         }
     }
@@ -38,7 +42,7 @@ impl ServerState {
 
     /// Get a player's UUID by their client_id.
     pub async fn get_player_id(&self, client_id: ClientId) -> Option<Uuid> {
-        let client_map = self.client_map.lock().await;
+        let client_map = self.client_map.read().await;
         client_map.get(&client_id).copied()
     }
 

@@ -30,19 +30,27 @@ pub async fn handle_messages(
     tick: u64,
     max_messages_per_tick: usize,
 ) -> Vec<DeltaData> {
-    let mut all_deltas = Vec::new();
-
     let client_ids = server.clients_id();
 
+    // Snapshot both maps once per tick — eliminates O(clients × messages) lock acquisitions.
+    let client_map = app_state.server_state.client_map.read().await.clone();
+    let player_map = app_state.server_state.player_map.read().await.clone();
+
+    let mut all_deltas = Vec::with_capacity(client_ids.len() * 4);
+
     for client_id in client_ids {
-        let player_id = match get_player_id_for_client(&app_state, client_id).await {
+        let player_id = match client_map.get(&client_id).copied() {
             Some(pid) => pid,
-            None => continue,
+            None => {
+                tracing::warn!("Message from unknown client {:?}", client_id);
+                continue;
+            }
         };
 
         let mut deltas = process_reliable_messages(
             server,
             &app_state,
+            &player_map,
             client_id,
             player_id,
             tick,
@@ -58,29 +66,16 @@ pub async fn handle_messages(
     all_deltas
 }
 
-async fn get_player_id_for_client(
-    app_state: &Arc<AppState>,
-    client_id: ClientId,
-) -> Option<uuid::Uuid> {
-    let client_map = app_state.server_state.client_map.lock().await;
-    match client_map.get(&client_id).copied() {
-        Some(pid) => Some(pid),
-        None => {
-            tracing::warn!("Message from unknown client {:?}", client_id);
-            None
-        }
-    }
-}
-
 async fn process_reliable_messages(
     server: &mut RenetServer,
     app_state: &Arc<AppState>,
+    player_map: &hashbrown::HashMap<uuid::Uuid, ClientId>,
     client_id: ClientId,
     player_id: uuid::Uuid,
     tick: u64,
     max_messages_per_tick: usize,
 ) -> Vec<DeltaData> {
-    let mut deltas = Vec::new();
+    let mut deltas = Vec::with_capacity(4);
     let mut msg_count = 0;
 
     loop {
@@ -107,7 +102,6 @@ async fn process_reliable_messages(
                     .await;
                 }
                 Ok(DispatchClass::Game(game_handler)) => {
-                    let client_map = app_state.server_state.client_map.lock().await;
                     let mut session_guard = app_state.server_state.session.write().await;
                     let plugins = app_state.registry.plugins();
 
@@ -138,7 +132,7 @@ async fn process_reliable_messages(
                         player_id,
                         server,
                         session,
-                        &client_map,
+                        player_map,
                         tick,
                         plugins,
                     ) {

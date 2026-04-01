@@ -91,8 +91,18 @@ pub async fn handle_player_connect(
     let player_id = user_data.id;
 
     {
-        let mut client_map = app_state.server_state.client_map.lock().await;
-        client_map.insert(client_id, player_id);
+        app_state
+            .server_state
+            .client_map
+            .write()
+            .await
+            .insert(client_id, player_id);
+        app_state
+            .server_state
+            .player_map
+            .write()
+            .await
+            .insert(player_id, client_id);
     }
 
     let mut session_guard = app_state.server_state.session.write().await;
