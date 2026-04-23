@@ -1,11 +1,11 @@
 use std::time::Instant;
 
+use hashbrown::HashMap;
 use neia_shared::game::config::GameConfig;
 use neia_shared::game::lobby::{LobbyConfig, LobbyState};
 use neia_shared::game::state::GameState;
 use neia_shared::server::DeltaData;
 use neia_shared::{ServerError, invalid_state};
-use hashbrown::HashMap;
 
 /// Game session — actual running game.
 #[derive(Debug)]

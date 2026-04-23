@@ -1,4 +1,4 @@
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,7 +15,6 @@ use crate::server::session::SessionState;
 #[derive(Deserialize)]
 pub struct TokenRequest {
     pub id: Uuid,
-    /// Team ID. Required when teams are enabled, ignored otherwise.
     pub team_id: Option<u8>,
     pub name: String,
 }
@@ -44,24 +43,21 @@ pub async fn token_handler(
     State(app_state): State<Arc<AppState>>,
     Json(req): Json<TokenRequest>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    if let Err(e) = req.validate() {
-        tracing::warn!("Invalid token request: {}", e);
+    if let Err(error) = req.validate() {
+        tracing::warn!("Invalid token request: {}", error);
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    // Validate session state allows joining
     {
         let session_guard = app_state.server_state.session.read().await;
         match &*session_guard {
             SessionState::Lobby(lobby) => {
-                // Check lobby capacity
-                if lobby.player_count() >= app_state.config.lobby_config.max_players {
+                if lobby.player_count() >= app_state.config.lobby_config().max_players {
                     tracing::warn!("Token request rejected: lobby is full");
                     return Err(StatusCode::CONFLICT);
                 }
 
-                // Validate team_id when teams are enabled
-                if app_state.config.lobby_config.teams_enabled {
+                if app_state.config.lobby_config().teams_enabled {
                     match req.team_id {
                         Some(tid) if !lobby.teams.contains_key(&tid) => {
                             tracing::warn!("Token request rejected: team {} not found", tid);
@@ -75,9 +71,7 @@ pub async fn token_handler(
                     }
                 }
             }
-            SessionState::InGame(_) => {
-                // Mid-game join — allowed (game decides if player can actually play)
-            }
+            SessionState::InGame(_) => {}
             SessionState::Finished { .. } => {
                 tracing::warn!("Token request rejected: game is finished");
                 return Err(StatusCode::CONFLICT);
@@ -85,7 +79,6 @@ pub async fn token_handler(
         }
     }
 
-    // Owner assignment
     {
         let mut owner_info = app_state.server_state.owner_info.lock().await;
         if owner_info.cid.is_none() {
@@ -98,20 +91,22 @@ pub async fn token_handler(
         }
     }
 
-    let server_config = &app_state.config.server_config;
+    let network = &app_state.config.app.network;
+    let server = app_state.config.server_config();
 
     let current_time = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
         tracing::error!("System time error during token generation");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
 
-    let server_addr = SocketAddr::new(
-        IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
-        server_config.server_port,
-    );
+    let server_ip: IpAddr = server
+        .bind_ip
+        .parse()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let server_addr = SocketAddr::new(server_ip, server.port);
 
     let client_id = rand::random::<u64>();
-    let private_key = &server_config.private_key;
+    let private_key = &app_state.config.private_key;
 
     let safe_name: String = req.name.chars().take(64).collect();
     let user_data_obj = UserData {
@@ -121,8 +116,8 @@ pub async fn token_handler(
         role_id: None,
     };
 
-    let serialized = postcard::to_allocvec(&user_data_obj).map_err(|e| {
-        tracing::error!("Failed to encode user data: {}", e);
+    let serialized = postcard::to_allocvec(&user_data_obj).map_err(|error| {
+        tracing::error!("Failed to encode user data: {}", error);
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
 
@@ -131,22 +126,22 @@ pub async fn token_handler(
 
     let token = ConnectToken::generate(
         current_time,
-        server_config.protocol_id,
-        server_config.token_expire_seconds,
+        network.protocol_id,
+        server.token_expire_seconds,
         client_id,
-        server_config.timeout_seconds,
+        server.timeout_seconds,
         vec![server_addr],
         Some(&user_data),
         private_key,
     )
-    .map_err(|e| {
-        tracing::error!("Failed to generate token: {}", e);
+    .map_err(|error| {
+        tracing::error!("Failed to generate token: {}", error);
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
 
     let mut buf = Vec::new();
-    token.write(&mut buf).map_err(|e| {
-        tracing::error!("Failed to write token: {}", e);
+    token.write(&mut buf).map_err(|error| {
+        tracing::error!("Failed to write token: {}", error);
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
 

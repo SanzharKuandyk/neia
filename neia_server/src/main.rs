@@ -1,23 +1,22 @@
 use neia_defaults::CorePlugin;
+use neia_mod::ModCollection;
 use neia_server::{Config, Server};
 use neia_shared::ServerError;
-use neia_shared::game::config::GameConfig;
 use neia_shared::server::registry::RegistryBuilder;
 
 #[tokio::main]
 pub async fn main() -> Result<(), ServerError> {
-    let config = Config::new()?;
-    let game_config = GameConfig::default();
+    let (config, game_config) = Config::new()?;
+    let loaded_mods = ModCollection::scan(config.args.root.join(&config.app.mods.manifests_dir))
+        .map_err(|err| ServerError::InitializationError(Some(err.into())))?;
 
     let mut builder = RegistryBuilder::new();
     builder.add_plugin(&CorePlugin);
-    // builder.add_plugin(&MyGamePlugin);
     let registry = builder.build();
 
-    let server = Server::new(config, game_config, registry)
-        .map_err(|e| ServerError::InitializationError(Some(e.to_string().into())))?;
+    let server = Server::new(config, game_config, loaded_mods, registry)
+        .map_err(|error| ServerError::InitializationError(Some(error.to_string().into())))?;
 
     server.start(true).await;
-
     Ok(())
 }

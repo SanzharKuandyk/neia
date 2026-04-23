@@ -2,7 +2,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::State;
 use axum::http::{HeaderValue, header};
 use axum::routing::post;
 use axum::{http::StatusCode, response::IntoResponse};
@@ -13,18 +12,17 @@ use tower_http::{
 };
 
 use crate::AppState;
-//use crate::config::metrics::metrics_endpoint;
 
 use super::token_handler::token_handler;
 
-pub fn create_router(State(state): State<Arc<AppState>>) -> Router {
-    let server_header_value = HeaderValue::from_str(&state.config.http_config.server_header_value)
-        .unwrap_or_else(|_| HeaderValue::from_static("CXC"));
+pub fn create_router(state: Arc<AppState>) -> Router {
+    let http = state.config.http_config();
+    let server_header_value = HeaderValue::from_str(&http.header_value)
+        .unwrap_or_else(|_| HeaderValue::from_static("neia"));
 
     Router::new()
         .route("/connect", post(token_handler))
         .route("/token", post(token_handler))
-        //.route("/metrics", get(metrics_endpoint))
         .fallback(handler_404)
         .layer(
             ServiceBuilder::new()
@@ -33,12 +31,10 @@ pub fn create_router(State(state): State<Arc<AppState>>) -> Router {
                     header::SERVER,
                     server_header_value,
                 ))
-                .layer(RequestBodyLimitLayer::new(
-                    state.config.http_config.max_request_body_size,
-                ))
+                .layer(RequestBodyLimitLayer::new(http.max_request_body_size))
                 .layer(TimeoutLayer::with_status_code(
                     StatusCode::REQUEST_TIMEOUT,
-                    Duration::from_millis(state.config.http_config.request_timeout),
+                    Duration::from_millis(http.request_timeout_ms),
                 )),
         )
         .with_state(state)

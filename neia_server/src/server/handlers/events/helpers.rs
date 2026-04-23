@@ -1,7 +1,7 @@
+use neia_shared::server::DeltaData;
 use neia_shared::server::channel::ServerChannel;
 use neia_shared::server::delta::Delta;
 use neia_shared::server::error::ServerError;
-use neia_shared::server::DeltaData;
 use renet::RenetServer;
 
 use crate::server::sender;

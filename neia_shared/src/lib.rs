@@ -1,10 +1,16 @@
+pub mod app;
 pub mod client;
 pub mod game;
 pub mod id;
 pub mod server;
 
-// Top-level re-exports for convenience
-pub use game::{GameConfig, GameState, GameTime, LobbyConfig, LobbyPlayer, LobbyState, Player, Team};
+pub use app::{
+    AppConfig, AppRuntimeConfig, ClientRuntimeConfig, HttpRuntimeConfig, ModsConfig, NetworkConfig,
+    ServerRuntimeConfig, ShutdownRuntimeConfig,
+};
+pub use game::{
+    GameConfig, GameState, GameTime, LobbyConfig, LobbyPlayer, LobbyState, Player, Team,
+};
 pub use id::EntityId;
 pub use server::error::ServerError;
 pub use server::plugin::{Plugin, PluginInfo};

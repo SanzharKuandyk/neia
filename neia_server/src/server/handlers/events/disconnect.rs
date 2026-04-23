@@ -6,8 +6,8 @@ use neia_shared::server::response::ServerResponse;
 use renet::RenetServer;
 
 use crate::AppState;
-use crate::server::session::SessionState;
 use crate::server::sender::send_message;
+use crate::server::session::SessionState;
 
 use super::helpers::push_delta;
 

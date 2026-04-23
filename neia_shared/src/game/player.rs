@@ -13,12 +13,7 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn new(
-        id: Uuid,
-        name: String,
-        team_id: Option<u8>,
-        role_id: Option<String>,
-    ) -> Self {
+    pub fn new(id: Uuid, name: String, team_id: Option<u8>, role_id: Option<String>) -> Self {
         Self {
             id,
             name,

@@ -100,7 +100,7 @@ async fn process_reliable_messages(
         if let Some((name, payload)) = split_message_header(&bytes) {
             match app_state.registry.classify_message(name, payload) {
                 Ok(DispatchClass::System(msg_any)) => {
-                    let delta_secs = app_state.config.server_config.delta_time as f32 / 1000.0;
+                    let delta_secs = app_state.config.server_config().delta_time_ms as f32 / 1000.0;
                     handle_sys_message(
                         msg_any, server, app_state, client_id, player_id, tick, delta_secs,
                     )

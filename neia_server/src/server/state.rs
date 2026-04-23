@@ -1,6 +1,6 @@
+use hashbrown::HashMap;
 use neia_shared::game::config::GameConfig;
 use neia_shared::game::lobby::LobbyConfig;
-use hashbrown::HashMap;
 use renet::ClientId;
 use tokio::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use uuid::Uuid;

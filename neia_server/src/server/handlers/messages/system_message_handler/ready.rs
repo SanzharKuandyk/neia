@@ -1,8 +1,8 @@
 use neia_defaults::deltas::player_ready_changed::PlayerReadyChanged;
+use neia_shared::server::DeltaData;
 use neia_shared::server::channel::ServerChannel;
 use neia_shared::server::message::MessageTarget;
 use neia_shared::server::response::ServerResponse;
-use neia_shared::server::DeltaData;
 use renet::RenetServer;
 use uuid::Uuid;
 

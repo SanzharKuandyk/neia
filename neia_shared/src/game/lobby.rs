@@ -114,19 +114,51 @@ impl LobbyPlayer {
 /// Errors specific to lobby / session state transitions.
 #[derive(Debug, Clone)]
 pub enum SessionError {
-    TooManyTeams { current: usize, max: usize },
-    DuplicateTeamName { name: String },
-    NotEnoughTeams { current: usize, min: usize },
-    NotEnoughPlayers { current: usize, min: usize },
+    TooManyTeams {
+        current: usize,
+        max: usize,
+    },
+    DuplicateTeamName {
+        name: String,
+    },
+    NotEnoughTeams {
+        current: usize,
+        min: usize,
+    },
+    NotEnoughPlayers {
+        current: usize,
+        min: usize,
+    },
     GameAlreadyStarted,
-    InvalidStateTransition { from: String, to: String },
-    PlayerAlreadyInLobby { id: Uuid },
-    PlayerNotFound { id: Uuid },
-    TeamNotFound { team_id: u8 },
-    TeamFull { team_id: u8, max: usize },
-    TeamTooSmall { team_id: u8, team_name: String, current: usize, min: usize },
-    PlayersNotReady { unready_count: usize },
-    LobbyFull { max: usize },
+    InvalidStateTransition {
+        from: String,
+        to: String,
+    },
+    PlayerAlreadyInLobby {
+        id: Uuid,
+    },
+    PlayerNotFound {
+        id: Uuid,
+    },
+    TeamNotFound {
+        team_id: u8,
+    },
+    TeamFull {
+        team_id: u8,
+        max: usize,
+    },
+    TeamTooSmall {
+        team_id: u8,
+        team_name: String,
+        current: usize,
+        min: usize,
+    },
+    PlayersNotReady {
+        unready_count: usize,
+    },
+    LobbyFull {
+        max: usize,
+    },
     TeamsDisabled,
 }
 
@@ -155,8 +187,16 @@ impl fmt::Display for SessionError {
             Self::TeamFull { team_id, max } => {
                 write!(f, "Team {team_id} is full (max {max} players)")
             }
-            Self::TeamTooSmall { team_id, team_name, current, min } => {
-                write!(f, "Team {team_id} '{team_name}' has too few players ({current}/{min})")
+            Self::TeamTooSmall {
+                team_id,
+                team_name,
+                current,
+                min,
+            } => {
+                write!(
+                    f,
+                    "Team {team_id} '{team_name}' has too few players ({current}/{min})"
+                )
             }
             Self::PlayersNotReady { unready_count } => {
                 write!(f, "{unready_count} player(s) not ready")
@@ -250,7 +290,11 @@ impl LobbyState {
             if !self.teams.contains_key(&tid) {
                 return Err(SessionError::TeamNotFound { team_id: tid });
             }
-            let team_count = self.players.values().filter(|p| p.team_id == Some(tid)).count();
+            let team_count = self
+                .players
+                .values()
+                .filter(|p| p.team_id == Some(tid))
+                .count();
             if team_count >= self.lobby_config.max_players_per_team {
                 return Err(SessionError::TeamFull {
                     team_id: tid,

@@ -1,9 +1,9 @@
 use neia_defaults::deltas::team_added::TeamAdded;
+use neia_shared::ServerError;
+use neia_shared::server::DeltaData;
 use neia_shared::server::channel::ServerChannel;
 use neia_shared::server::message::MessageTarget;
 use neia_shared::server::response::ServerResponse;
-use neia_shared::server::DeltaData;
-use neia_shared::ServerError;
 use renet::RenetServer;
 
 use crate::server::sender::send_message;
