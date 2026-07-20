@@ -11,6 +11,13 @@ pub struct ClientConfig {
 
 #[derive(Debug, Clone)]
 pub enum ConnectTarget {
+    Netcode(NetcodeConnectTarget),
+    #[cfg(feature = "steam")]
+    Steam(SteamConnectInfo),
+}
+
+#[derive(Debug, Clone)]
+pub enum NetcodeConnectTarget {
     Remote(RemoteConnectInfo),
     Local(LocalConnectInfo),
 }
@@ -21,10 +28,18 @@ pub enum RemoteConnectInfo {
         server_addr: SocketAddr,
         protocol_id: u64,
     },
+    SecureToken(Vec<u8>),
 }
 
 #[derive(Debug, Clone)]
 pub struct LocalConnectInfo {
     pub server_addr: SocketAddr,
     pub protocol_id: u64,
+}
+
+#[cfg(feature = "steam")]
+#[derive(Debug, Clone)]
+pub struct SteamConnectInfo {
+    pub app_id: u32,
+    pub host_steam_id: u64,
 }

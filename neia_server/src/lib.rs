@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use neia_mod::ModCollection;
+use neia_shared::TransportMode;
 use neia_shared::game::config::GameConfig;
 use neia_shared::server::registry::Registry;
 use tokio::sync::broadcast;
@@ -53,17 +54,21 @@ impl Server {
             }))
         };
 
-        let http_task = {
-            let state = self.state.clone();
-            tokio::spawn(async move {
-                if let Err(error) = http::run(state, async move {
-                    let _ = http_shutdown.recv().await;
+        let http_task =
+            (self.state.config.app.transport.mode == TransportMode::Netcode).then(|| {
+                let state = self.state.clone();
+                tokio::spawn(async move {
+                    http::run(state, async move {
+                        let _ = http_shutdown.recv().await;
+                    })
+                    .await
                 })
-                .await
-                {
-                    tracing::error!("HTTP server error: {}", error);
-                }
-            })
+            });
+        let http_future = async move {
+            match http_task {
+                Some(task) => Some(task.await),
+                None => std::future::pending().await,
+            }
         };
 
         let graceful_shutdown_wait_secs = self.state.config.shutdown_config().graceful_wait_secs;
@@ -72,15 +77,21 @@ impl Server {
         tokio::select! {
             res = server_task => {
                 tracing::info!("Game server task completed");
-                if let Err(error) = res {
-                    tracing::error!("Server task failed: {error}");
+                match res {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => tracing::error!("Server failed: {error}"),
+                    Err(error) => tracing::error!("Server task failed: {error}"),
                 }
                 let _ = self.shutdown_tx.send(());
             }
-            res = http_task => {
+            res = http_future => {
                 tracing::info!("HTTP server task completed");
-                if let Err(error) = res {
-                    tracing::error!("HTTP task failed: {error}");
+                if let Some(result) = res {
+                    match result {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => tracing::error!("HTTP server failed: {error}"),
+                        Err(error) => tracing::error!("HTTP task failed: {error}"),
+                    }
                 }
                 let _ = self.shutdown_tx.send(());
             }

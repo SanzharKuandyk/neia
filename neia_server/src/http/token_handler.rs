@@ -79,18 +79,6 @@ pub async fn token_handler(
         }
     }
 
-    {
-        let mut owner_info = app_state.server_state.owner_info.lock().await;
-        if owner_info.cid.is_none() {
-            owner_info.player_id = Some(req.id);
-            tracing::info!(
-                player_id = %req.id,
-                player_name = %req.name,
-                "Assigned player as game owner"
-            );
-        }
-    }
-
     let network = &app_state.config.app.network;
     let server = app_state.config.server_config();
 

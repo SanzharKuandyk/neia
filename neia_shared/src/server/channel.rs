@@ -6,6 +6,7 @@ pub enum ServerChannel {
     Snapshots,
     Chat,
     Errors,
+    Connection,
 }
 
 impl From<ServerChannel> for u8 {
@@ -15,6 +16,7 @@ impl From<ServerChannel> for u8 {
             ServerChannel::Snapshots => 1,
             ServerChannel::Chat => 2,
             ServerChannel::Errors => 3,
+            ServerChannel::Connection => 4,
         }
     }
 }

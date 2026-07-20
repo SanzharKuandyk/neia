@@ -10,6 +10,10 @@ gameplay_channel_memory_bytes = 1048576
 snapshots_channel_memory_bytes = 1048576
 chat_channel_memory_bytes = 65536
 errors_channel_memory_bytes = 65536
+connection_channel_memory_bytes = 65536
+
+[transport]
+mode = "netcode"
 
 [server]
 bind_ip = "127.0.0.1"

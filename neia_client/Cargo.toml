@@ -9,5 +9,10 @@ postcard.workspace = true
 rand = "0.10.1"
 renet = "2.0.0"
 renet_netcode = "2.0.0"
+renet_steam = { version = "3.0.0", optional = true }
 serde.workspace = true
 uuid.workspace = true
+
+[features]
+default = []
+steam = ["dep:renet_steam"]

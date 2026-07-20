@@ -4,7 +4,6 @@ use neia_shared::UserData;
 use neia_shared::client::message::{Message, encode_message};
 use neia_shared::server::channel::ServerChannel;
 use renet::RenetClient;
-use renet_netcode::NetcodeClientTransport;
 
 use crate::config::{ClientConfig, ConnectTarget};
 use crate::error::{ClientError, ClientStatus};
@@ -14,21 +13,20 @@ use crate::{poll, transport};
 pub struct Client {
     user_data: UserData,
     client: RenetClient,
-    transport: NetcodeClientTransport,
+    transport: transport::ClientTransport,
     last_poll: Instant,
     last_status: ClientStatus,
+    hello_sent: bool,
 }
 
 impl Client {
     pub fn connect(config: ClientConfig, target: ConnectTarget) -> Result<Self, ClientError> {
         let ClientConfig { network, user_data } = config;
-        let socket = transport::bind_socket()?;
-        let authentication = transport::build_authentication(target, &user_data)?;
         let current_time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|err| ClientError::Network(err.to_string()))?;
         let (client, transport) =
-            transport::build_transport(network, authentication, socket, current_time)?;
+            transport::ClientTransport::new(&network, target, &user_data, current_time)?;
 
         Ok(Self {
             user_data,
@@ -36,6 +34,7 @@ impl Client {
             transport,
             last_poll: Instant::now(),
             last_status: ClientStatus::Connecting,
+            hello_sent: false,
         })
     }
 
@@ -56,6 +55,8 @@ impl Client {
             &mut self.transport,
             &mut self.last_poll,
             &mut self.last_status,
+            &self.user_data,
+            &mut self.hello_sent,
         )
     }
 

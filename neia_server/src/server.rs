@@ -1,10 +1,9 @@
-use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+use neia_shared::ServerError;
 use renet::RenetServer;
-use renet_netcode::NetcodeServerTransport;
 use tokio::sync::Mutex;
 use tokio::time::Interval;
 
@@ -23,28 +22,20 @@ pub use sender::*;
 pub use session::SessionState;
 pub use state::ServerState;
 
-use self::handlers::events::handle_events;
+use self::handlers::events::{PendingConnections, handle_connection_hellos, handle_events};
 use self::handlers::messages::handle_messages;
+use self::transport::ServerTransport;
 
-pub async fn run(app_state: Arc<AppState>, shutdown: impl Future<Output = ()>) {
-    let server_ip: IpAddr = app_state
-        .config
-        .server_config()
-        .bind_ip
-        .parse()
-        .expect("valid server bind ip");
-    let (transport_server, mut transport) = transport::build_transport(
-        &app_state.config.app.network,
-        app_state.config.private_key,
-        server_ip,
-        app_state.config.server_config().port,
-        app_state.config.server_config().max_clients,
-        app_state.config.args.no_auth,
-    );
+pub async fn run(
+    app_state: Arc<AppState>,
+    shutdown: impl Future<Output = ()>,
+) -> Result<(), ServerError> {
+    let (transport_server, mut transport) = ServerTransport::new(&app_state)?;
     let server = Arc::new(Mutex::new(transport_server));
 
     tracing::info!(
-        "Game server started on {}:{}",
+        "Game server started with {} transport on {}:{}",
+        app_state.config.app.transport.mode,
         app_state.config.server_config().bind_ip,
         app_state.config.server_config().port
     );
@@ -53,8 +44,13 @@ pub async fn run(app_state: Arc<AppState>, shutdown: impl Future<Output = ()>) {
     let interval = tokio::time::interval(delta_time);
 
     tokio::select! {
-        _ = tick_loop(interval, server, delta_time, &mut transport, app_state.clone()) => {},
+        _ = tick_loop(interval, server.clone(), delta_time, &mut transport, app_state.clone()) => {},
         _ = shutdown => tracing::info!("Game server shutting down..."),
+    }
+
+    {
+        let mut server = server.lock().await;
+        transport.disconnect_all(&mut server);
     }
 
     {
@@ -66,18 +62,22 @@ pub async fn run(app_state: Arc<AppState>, shutdown: impl Future<Output = ()>) {
 
     tracing::debug!("Session reset to lobby during server shutdown");
     tracing::info!("Game server has shut down.");
+    Ok(())
 }
 
 async fn tick_loop(
     mut interval: Interval,
     server: Arc<Mutex<RenetServer>>,
     delta_time: Duration,
-    transport: &mut NetcodeServerTransport,
+    transport: &mut ServerTransport,
     app_state: Arc<AppState>,
 ) {
     let mut tick: u64 = 0;
     let max_messages_per_tick = app_state.config.server_config().max_messages_per_tick;
     let tick_latency_warn_ms = app_state.config.server_config().tick_latency_warn_ms;
+    let timeout_ms = app_state.config.server_config().timeout_seconds.max(1) as u64 * 1000;
+    let timeout_ticks = timeout_ms.div_ceil(delta_time.as_millis().max(1) as u64);
+    let mut pending = PendingConnections::default();
 
     loop {
         interval.tick().await;
@@ -95,7 +95,16 @@ async fn tick_loop(
             }
 
             record_network_metrics(&server);
-            handle_events(&mut server, transport, app_state.clone(), tick).await;
+            handle_events(
+                &mut server,
+                transport,
+                app_state.clone(),
+                tick,
+                &mut pending,
+            )
+            .await;
+            handle_connection_hellos(&mut server, &app_state, &mut pending, tick, timeout_ticks)
+                .await;
         }
 
         let mut message_deltas = {
@@ -131,7 +140,9 @@ async fn tick_loop(
                 tracing::error!("Failed to broadcast deltas: {}", error);
             }
 
-            transport.send_packets(&mut server);
+            if let Err(error) = transport.send_packets(&mut server) {
+                tracing::error!(%error, "Transport send failed");
+            }
         }
     }
 }

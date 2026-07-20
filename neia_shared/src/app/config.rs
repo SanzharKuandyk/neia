@@ -1,11 +1,14 @@
 use serde::{Deserialize, Serialize};
 
+use crate::TransportMode;
 use crate::game::lobby::LobbyConfig;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AppConfig {
     pub app: AppRuntimeConfig,
     pub network: NetworkConfig,
+    #[serde(default)]
+    pub transport: TransportRuntimeConfig,
     pub server: ServerRuntimeConfig,
     pub http: HttpRuntimeConfig,
     #[serde(default)]
@@ -36,6 +39,16 @@ pub struct NetworkConfig {
     pub snapshots_channel_memory_bytes: usize,
     pub chat_channel_memory_bytes: usize,
     pub errors_channel_memory_bytes: usize,
+    #[serde(default = "default_connection_channel_memory_bytes")]
+    pub connection_channel_memory_bytes: usize,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct TransportRuntimeConfig {
+    #[serde(default)]
+    pub mode: TransportMode,
+    #[serde(default)]
+    pub steam_app_id: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -123,6 +136,9 @@ fn default_max_log_files() -> usize {
 }
 fn default_resend_time_ms() -> u64 {
     300
+}
+fn default_connection_channel_memory_bytes() -> usize {
+    65536
 }
 fn default_bind_ip() -> String {
     "127.0.0.1".to_string()

@@ -87,13 +87,8 @@ pub async fn handle_player_connect(
     client_id: u64,
     user_data: UserData,
     tick: u64,
-) {
+) -> bool {
     let player_id = user_data.id;
-
-    {
-        let mut client_map = app_state.server_state.client_map.lock().await;
-        client_map.insert(client_id, player_id);
-    }
 
     let mut session_guard = app_state.server_state.session.write().await;
     let mut deltas = Vec::new();
@@ -108,7 +103,7 @@ pub async fn handle_player_connect(
             let error = invalid_state!("Game is finished");
             let _ = send_err_message(server, client_id, error, tick).await;
             server.disconnect(client_id);
-            return;
+            return false;
         }
     };
 
@@ -118,10 +113,17 @@ pub async fn handle_player_connect(
         tracing::error!("Failed to handle player connect: {}", e);
         let _ = send_err_message(server, client_id, e, tick).await;
         server.disconnect(client_id);
-        return;
+        return false;
+    }
+
+    {
+        let mut client_map = app_state.server_state.client_map.lock().await;
+        client_map.insert(client_id, player_id);
     }
 
     if let Err(e) = broadcast_deltas(server, tick, deltas).await {
         tracing::error!("Failed to broadcast connection deltas: {}", e);
     }
+
+    true
 }
