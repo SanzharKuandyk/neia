@@ -3,9 +3,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use neia_shared::{NetworkConfig, UserData};
-use renet::RenetClient;
-use renet_netcode::{
-    ClientAuthentication, ConnectToken, NETCODE_USER_DATA_BYTES, NetcodeClientTransport,
+use renet2::RenetClient;
+use renet2_netcode::{
+    ClientAuthentication, ConnectToken, NETCODE_USER_DATA_BYTES, NativeSocket,
+    NetcodeClientTransport,
 };
 
 use crate::config::{NetcodeConnectTarget, RemoteConnectInfo};
@@ -26,6 +27,7 @@ impl NetcodeTransport {
     ) -> Result<(RenetClient, Self), ClientError> {
         let authentication = match target {
             NetcodeConnectTarget::Local(info) => ClientAuthentication::Unsecure {
+                socket_id: neia_shared::server::channel::UDP_SOCKET_ID,
                 protocol_id: info.protocol_id,
                 client_id: rand::random::<u64>(),
                 server_addr: info.server_addr,
@@ -35,6 +37,7 @@ impl NetcodeTransport {
                 server_addr,
                 protocol_id,
             }) => ClientAuthentication::Unsecure {
+                socket_id: neia_shared::server::channel::UDP_SOCKET_ID,
                 protocol_id,
                 client_id: rand::random::<u64>(),
                 server_addr,
@@ -49,7 +52,9 @@ impl NetcodeTransport {
 
         let socket = UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))
             .map_err(|err| ClientError::Network(err.to_string()))?;
-        let client = RenetClient::new(connection_config(network));
+        let client = RenetClient::new(connection_config(network), false);
+        let socket =
+            NativeSocket::new(socket).map_err(|err| ClientError::Network(err.to_string()))?;
         let transport = NetcodeClientTransport::new(current_time, authentication, socket)
             .map_err(|err| ClientError::Network(err.to_string()))?;
         Ok((client, Self { transport }))

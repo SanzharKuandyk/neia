@@ -19,7 +19,7 @@ use super::team::Team;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LobbyConfig {
     /// Enable team-based play. When false, players join without teams (FFA).
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub teams_enabled: bool,
 
     #[serde(default = "default_min_teams")]
@@ -47,7 +47,7 @@ pub struct LobbyConfig {
 impl Default for LobbyConfig {
     fn default() -> Self {
         Self {
-            teams_enabled: true,
+            teams_enabled: false,
             min_teams: default_min_teams(),
             max_teams: default_max_teams(),
             min_players_per_team: default_min_players_per_team(),
@@ -56,6 +56,40 @@ impl Default for LobbyConfig {
             require_all_ready: true,
             allow_spectators: true,
         }
+    }
+}
+
+impl LobbyConfig {
+    /// A missing preference selects the least populated team with an open spot.
+    pub fn team_for_join(
+        &self,
+        teams: &HashMap<u8, Team>,
+        requested: Option<u8>,
+        assignments: impl Iterator<Item = Option<u8>>,
+    ) -> Result<Option<u8>, SessionError> {
+        if !self.teams_enabled {
+            return Ok(None);
+        }
+        let mut counts = [0usize; 256];
+        for team in assignments.flatten() {
+            counts[usize::from(team)] += 1;
+        }
+        let team = match requested {
+            Some(id) if teams.contains_key(&id) => id,
+            Some(id) => return Err(SessionError::TeamNotFound { team_id: id }),
+            None => teams
+                .keys()
+                .copied()
+                .min_by_key(|&id| (counts[usize::from(id)], id))
+                .ok_or(SessionError::NotEnoughTeams { current: 0, min: 1 })?,
+        };
+        if counts[usize::from(team)] >= self.max_players_per_team {
+            return Err(SessionError::TeamFull {
+                team_id: team,
+                max: self.max_players_per_team,
+            });
+        }
+        Ok(Some(team))
     }
 }
 
@@ -228,10 +262,17 @@ pub struct LobbyState {
 
 impl LobbyState {
     pub fn new(lobby_config: LobbyConfig) -> Self {
+        let mut teams = HashMap::new();
+        if lobby_config.teams_enabled {
+            let count = lobby_config.min_teams.max(1).min(lobby_config.max_teams);
+            for id in (0..=u8::MAX).take(count) {
+                teams.insert(id, Team::new(id, format!("Team {}", usize::from(id) + 1)));
+            }
+        }
         Self {
             created_at: Instant::now(),
             lobby_config,
-            teams: HashMap::new(),
+            teams,
             players: HashMap::new(),
         }
     }
@@ -253,7 +294,12 @@ impl LobbyState {
             return Err(SessionError::DuplicateTeamName { name });
         }
 
-        let team_id = self.teams.len() as u8;
+        let team_id = (0..=u8::MAX)
+            .find(|id| !self.teams.contains_key(id))
+            .ok_or(SessionError::TooManyTeams {
+                current: self.teams.len(),
+                max: 256,
+            })?;
         self.teams.insert(team_id, Team::new(team_id, name));
         Ok(team_id)
     }
@@ -284,24 +330,11 @@ impl LobbyState {
             });
         }
 
-        // Team validation (only when teams are enabled)
-        if self.lobby_config.teams_enabled {
-            let tid = team_id.ok_or(SessionError::TeamNotFound { team_id: 0 })?;
-            if !self.teams.contains_key(&tid) {
-                return Err(SessionError::TeamNotFound { team_id: tid });
-            }
-            let team_count = self
-                .players
-                .values()
-                .filter(|p| p.team_id == Some(tid))
-                .count();
-            if team_count >= self.lobby_config.max_players_per_team {
-                return Err(SessionError::TeamFull {
-                    team_id: tid,
-                    max: self.lobby_config.max_players_per_team,
-                });
-            }
-        }
+        let team_id = self.lobby_config.team_for_join(
+            &self.teams,
+            team_id,
+            self.players.values().map(|player| player.team_id),
+        )?;
 
         self.players
             .insert(id, LobbyPlayer::new(id, name, team_id, role_id));
@@ -429,7 +462,12 @@ mod tests {
     use super::*;
 
     fn team_lobby() -> LobbyState {
-        LobbyState::new(LobbyConfig::default())
+        let mut lobby = LobbyState::new(LobbyConfig {
+            teams_enabled: true,
+            ..Default::default()
+        });
+        lobby.teams.clear();
+        lobby
     }
 
     fn ffa_lobby() -> LobbyState {
@@ -437,6 +475,25 @@ mod tests {
             teams_enabled: false,
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn first_join_respects_team_mode() {
+        let id = Uuid::new_v4();
+        let mut free = LobbyState::new(LobbyConfig::default());
+        free.add_player(id, Some(7), "Alex".into(), None).unwrap();
+        assert!(free.teams.is_empty());
+        assert_eq!(free.players[&id].team_id, None);
+
+        let mut teams = LobbyState::new(LobbyConfig {
+            teams_enabled: true,
+            ..Default::default()
+        });
+        teams.add_player(id, None, "Alex".into(), None).unwrap();
+        let second = Uuid::new_v4();
+        teams.add_player(second, None, "Sam".into(), None).unwrap();
+        assert_eq!(teams.players[&id].team_id, Some(0));
+        assert_eq!(teams.players[&second].team_id, Some(1));
     }
 
     #[test]
@@ -461,10 +518,8 @@ mod tests {
 
     #[test]
     fn max_teams() {
-        let mut lobby = LobbyState::new(LobbyConfig {
-            max_teams: 2,
-            ..Default::default()
-        });
+        let mut lobby = team_lobby();
+        lobby.lobby_config.max_teams = 2;
         lobby.add_team("A".into()).unwrap();
         lobby.add_team("B".into()).unwrap();
         assert!(matches!(
@@ -485,12 +540,9 @@ mod tests {
     #[test]
     fn can_start_team_mode() {
         let mut lobby = LobbyState::new(LobbyConfig {
-            min_teams: 2,
-            min_players_per_team: 1,
+            teams_enabled: true,
             ..Default::default()
         });
-        lobby.add_team("A".into()).unwrap();
-        lobby.add_team("B".into()).unwrap();
 
         let p1 = Uuid::new_v4();
         let p2 = Uuid::new_v4();

@@ -1,7 +1,7 @@
 use hashbrown::HashMap;
 use neia_shared::game::config::GameConfig;
 use neia_shared::game::lobby::LobbyConfig;
-use renet::ClientId;
+use renet2::ClientId;
 use tokio::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use uuid::Uuid;
 
@@ -15,6 +15,7 @@ pub struct OwnerInfo {
 
 #[derive(Debug)]
 pub struct ServerState {
+    pub(crate) resume_tokens: Mutex<super::identity::ResumeTokens>,
     /// To differentiate who is the host.
     pub owner_info: Mutex<OwnerInfo>,
     /// Mapping from connection (client_id) to player_id.
@@ -24,11 +25,12 @@ pub struct ServerState {
 }
 
 impl ServerState {
-    pub fn new(gcg: GameConfig, lobby_config: LobbyConfig) -> Self {
+    pub fn new(config: GameConfig, lobby_config: LobbyConfig) -> Self {
         Self {
+            resume_tokens: Mutex::default(),
             owner_info: Mutex::new(OwnerInfo::default()),
             client_map: Mutex::new(HashMap::new()),
-            session: RwLock::new(SessionState::new_lobby(gcg, lobby_config)),
+            session: RwLock::new(SessionState::new_lobby(config, lobby_config)),
         }
     }
 

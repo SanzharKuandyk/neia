@@ -11,7 +11,7 @@ use neia_shared::server::message::MessageTarget;
 use neia_shared::server::registry::{DispatchClass, DispatchOutcome};
 use neia_shared::server::response::ServerResponse;
 use neia_shared::{ServerError, invalid_state};
-use renet::{ClientId, RenetServer};
+use renet2::{ClientId, RenetServer};
 
 use crate::AppState;
 use crate::server::sender::send_err_message;
@@ -51,8 +51,13 @@ pub async fn handle_messages(
         .await;
         all_deltas.append(&mut deltas);
 
-        let mut chat_deltas = process_unreliable_messages(server, client_id, player_id, tick).await;
-        all_deltas.append(&mut chat_deltas);
+        process_unreliable_messages(
+            server,
+            client_id,
+            player_id,
+            max_messages_per_tick,
+            &mut all_deltas,
+        );
     }
 
     all_deltas
@@ -81,28 +86,22 @@ async fn process_reliable_messages(
     max_messages_per_tick: usize,
 ) -> Vec<DeltaData> {
     let mut deltas = Vec::new();
-    let mut msg_count = 0;
-
-    loop {
+    for _ in 0..max_messages_per_tick {
         let Some(bytes) = server.receive_message(client_id, ServerChannel::Gameplay) else {
             break;
         };
 
-        if msg_count >= max_messages_per_tick {
-            tracing::warn!(
-                "Client {} hit max messages per tick limit ({})",
-                client_id,
-                max_messages_per_tick
-            );
-            break;
-        }
-
         if let Some((name, payload)) = split_message_header(&bytes) {
             match app_state.registry.classify_message(name, payload) {
                 Ok(DispatchClass::System(msg_any)) => {
-                    let delta_secs = app_state.config.server_config().delta_time_ms as f32 / 1000.0;
                     handle_sys_message(
-                        msg_any, server, app_state, client_id, player_id, tick, delta_secs,
+                        msg_any,
+                        server,
+                        app_state,
+                        client_id,
+                        player_id,
+                        tick,
+                        &mut deltas,
                     )
                     .await;
                 }
@@ -128,7 +127,6 @@ async fn process_reliable_messages(
                                 tick,
                             )
                             .await;
-                            msg_count += 1;
                             continue;
                         }
                     };
@@ -148,7 +146,6 @@ async fn process_reliable_messages(
                                 "Failed to create handler context for client {}: {err:?}",
                                 client_id
                             );
-                            msg_count += 1;
                             continue;
                         }
                     };
@@ -163,7 +160,6 @@ async fn process_reliable_messages(
                             deltas: msg_deltas,
                         }) => {
                             if msg_deltas.is_empty() {
-                                msg_count += 1;
                                 continue;
                             }
 
@@ -197,8 +193,6 @@ async fn process_reliable_messages(
                     let _ = send_err_message(server, client_id, err, tick).await;
                 }
             }
-
-            msg_count += 1;
         } else {
             tracing::warn!(
                 "Failed to parse framed message header from client {}",
@@ -217,26 +211,19 @@ async fn process_reliable_messages(
     deltas
 }
 
-async fn process_unreliable_messages(
+fn process_unreliable_messages(
     server: &mut RenetServer,
     client_id: ClientId,
     player_id: uuid::Uuid,
-    _tick: u64,
-) -> Vec<DeltaData> {
-    let mut deltas = Vec::new();
-
-    while let Some(bytes) = server.receive_message(client_id, ServerChannel::Chat) {
+    max_messages_per_tick: usize,
+    deltas: &mut Vec<DeltaData>,
+) {
+    for _ in 0..max_messages_per_tick {
+        let Some(bytes) = server.receive_message(client_id, ServerChannel::Chat) else {
+            break;
+        };
         if let Ok(chat_msg) = Chat::from_bytes(&bytes) {
-            let delta = ChatMessage {
-                player_id,
-                message: chat_msg.text,
-            };
-
-            if let Ok(delta_data) = DeltaData::from_delta(&delta) {
-                deltas.push(delta_data);
-            } else {
-                tracing::error!("Failed to serialize chat delta");
-            }
+            push_chat(deltas, player_id, chat_msg);
         } else {
             tracing::warn!(
                 "Failed to decode Chat message from client {} on unreliable channel",
@@ -244,6 +231,15 @@ async fn process_unreliable_messages(
             );
         }
     }
+}
 
-    deltas
+fn push_chat(deltas: &mut Vec<DeltaData>, player_id: uuid::Uuid, chat: Chat) {
+    let message = ChatMessage {
+        player_id,
+        message: chat.text,
+    };
+    match DeltaData::from_delta(&message) {
+        Ok(delta) => deltas.push(delta),
+        Err(error) => tracing::error!(%error, "Failed to serialize chat delta"),
+    }
 }

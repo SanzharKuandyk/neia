@@ -4,15 +4,16 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+hex = "0.4.3"
 neia_shared = { path = "../neia_shared" }
 postcard.workspace = true
 rand = "0.10.1"
-renet = "2.0.0"
-renet_netcode = "2.0.0"
-renet_steam = { version = "3.0.0", optional = true }
+renet2.workspace = true
+renet2_netcode.workspace = true
+renet2_steam = { workspace = true, optional = true }
 serde.workspace = true
 uuid.workspace = true
 
 [features]
 default = []
-steam = ["dep:renet_steam"]
+steam = ["dep:renet2_steam"]

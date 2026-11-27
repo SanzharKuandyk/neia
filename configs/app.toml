@@ -3,7 +3,7 @@ app_env = "development"
 max_log_files = 5
 
 [network]
-protocol_id = 1
+protocol_id = 2
 available_bytes_per_tick = 65536
 resend_time_ms = 300
 gameplay_channel_memory_bytes = 1048576
@@ -21,7 +21,9 @@ port = 5000
 max_clients = 64
 delta_time_ms = 50
 token_expire_seconds = 300
+resume_window_seconds = 300
 timeout_seconds = 10
+# Per client, applied independently to gameplay and chat.
 max_messages_per_tick = 100
 tick_latency_warn_ms = 10
 
@@ -37,7 +39,7 @@ timeout_secs = 30
 graceful_wait_secs = 5
 
 [lobby]
-teams_enabled = true
+teams_enabled = false
 min_teams = 2
 max_teams = 4
 min_players_per_team = 1

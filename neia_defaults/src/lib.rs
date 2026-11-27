@@ -39,9 +39,13 @@ impl Plugin for CorePlugin {
 
         // System deltas
         registry
+            .register_delta::<neia_shared::JoinSnapshot>(neia_shared::JoinSnapshot::NAME)
             .register_delta::<PlayerJoinedLobby>("sys.player_joined_lobby")
             .register_delta::<PlayerLeftLobby>("sys.player_left_lobby")
             .register_delta::<PlayerJoinedTeam>("sys.player_joined_team")
+            .register_delta::<deltas::player_joined_game::PlayerJoinedGame>(
+                "sys.player_joined_game",
+            )
             .register_delta::<PlayerLeftGame>("sys.player_left_game")
             .register_delta::<PlayerReadyChanged>("sys.player_ready_changed")
             .register_delta::<TeamAdded>("sys.team_added")

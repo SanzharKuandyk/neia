@@ -3,7 +3,7 @@ use std::sync::Arc;
 use hashbrown::HashMap;
 use neia_shared::server::channel::ServerChannel;
 use neia_shared::{ConnectionHello, UserData, validation_failed};
-use renet::{RenetServer, ServerEvent};
+use renet2::{RenetServer, ServerEvent};
 
 use crate::AppState;
 use crate::server::sender::send_err_message;
@@ -123,14 +123,7 @@ pub async fn handle_connection_hellos(
             }
         };
         let user_data = merge_identity(connection.identity, hello);
-        if handle_player_connect(server, app_state, client_id, user_data, tick).await {
-            let player_id = app_state.server_state.get_player_id(client_id).await;
-            let mut owner = app_state.server_state.owner_info.lock().await;
-            if owner.cid.is_none() {
-                owner.cid = Some(client_id);
-                owner.player_id = player_id;
-            }
-        }
+        handle_player_connect(server, app_state, client_id, user_data, tick).await;
     }
 
     for client_id in pending.expired(tick, timeout_ticks) {

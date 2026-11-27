@@ -106,6 +106,9 @@ enum ErasedHandler {
     System(Box<dyn ErasedSystemHandler>),
 }
 
+/// Produces game-specific state for one joining player.
+pub type GameSnapshotWriter = fn(&crate::GameState, uuid::Uuid) -> Result<DeltaData, ServerError>;
+
 /// Builder for constructing an immutable `Registry`.
 ///
 /// Call `register_*` methods (or `add_plugin`) then `.build()`.
@@ -113,6 +116,7 @@ pub struct RegistryBuilder {
     messages: HashMap<String, ErasedHandler>,
     deltas: HashMap<String, Box<dyn ErasedDeltaDeserializer>>,
     plugins: Vec<PluginInfo>,
+    game_snapshots: Vec<GameSnapshotWriter>,
 }
 
 impl RegistryBuilder {
@@ -121,6 +125,7 @@ impl RegistryBuilder {
             messages: HashMap::new(),
             deltas: HashMap::new(),
             plugins: Vec::new(),
+            game_snapshots: Vec::new(),
         }
     }
 
@@ -159,6 +164,12 @@ impl RegistryBuilder {
         self
     }
 
+    /// Include this delta in each in-game join snapshot.
+    pub fn register_game_snapshot(&mut self, writer: GameSnapshotWriter) -> &mut Self {
+        self.game_snapshots.push(writer);
+        self
+    }
+
     /// Apply a plugin's registrations.
     pub fn add_plugin(&mut self, plugin: &dyn Plugin) -> &mut Self {
         self.plugins.push(plugin.info());
@@ -172,6 +183,7 @@ impl RegistryBuilder {
             messages: self.messages,
             deltas: self.deltas,
             plugins: self.plugins,
+            game_snapshots: self.game_snapshots,
         }
     }
 }
@@ -191,9 +203,21 @@ pub struct Registry {
     messages: HashMap<String, ErasedHandler>,
     deltas: HashMap<String, Box<dyn ErasedDeltaDeserializer>>,
     plugins: Vec<PluginInfo>,
+    game_snapshots: Vec<GameSnapshotWriter>,
 }
 
 impl Registry {
+    pub fn game_snapshot(
+        &self,
+        state: &crate::GameState,
+        player_id: uuid::Uuid,
+    ) -> Result<Vec<DeltaData>, ServerError> {
+        self.game_snapshots
+            .iter()
+            .map(|write| write(state, player_id))
+            .collect()
+    }
+
     /// Classify an incoming framed message without game context.
     ///
     /// - System messages (`sys.*`) are decoded immediately and returned as `Box<dyn Any>`.

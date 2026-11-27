@@ -14,16 +14,9 @@ pub struct ServerResponse {
 
 impl ServerResponse {
     pub fn single<D: Delta + 'static>(tick: u64, delta: D) -> Result<Self, PostcardError> {
-        let data = delta.to_bytes()?;
-        let delta_type = delta.delta_type().to_string();
-        let priority = delta.priority();
         Ok(ServerResponse {
             tick,
-            deltas: vec![DeltaData {
-                delta_type,
-                data,
-                priority,
-            }],
+            deltas: vec![DeltaData::from_delta(&delta)?],
             error: None,
         })
     }

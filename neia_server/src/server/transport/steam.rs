@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use neia_shared::ServerError;
-use renet::RenetServer;
-use renet_steam::{
+use renet2::RenetServer;
+use renet2_steam::{
     AccessPermission, SteamServerConfig, SteamServerTransport,
     steamworks::{Client, SteamId},
 };
@@ -32,7 +32,7 @@ impl SteamTransport {
         })?;
         client.networking_utils().init_relay_network_access();
         let transport = SteamServerTransport::new(
-            client.clone(),
+            &client,
             SteamServerConfig {
                 max_clients: app_state.config.server_config().max_clients,
                 access_permission: AccessPermission::Public,

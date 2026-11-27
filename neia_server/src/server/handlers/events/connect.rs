@@ -1,129 +1,171 @@
-use neia_defaults::deltas::player_joined_lobby::PlayerJoinedLobby;
-use neia_defaults::deltas::player_joined_team::PlayerJoinedTeam;
-use neia_shared::game::lobby::LobbyState;
+use neia_defaults::deltas::{
+    player_joined_game::PlayerJoinedGame, player_joined_lobby::PlayerJoinedLobby,
+    player_joined_team::PlayerJoinedTeam,
+};
 use neia_shared::server::DeltaData;
-use neia_shared::server::error::ServerError;
-use neia_shared::{Player, UserData, invalid_state};
-use renet::RenetServer;
+use neia_shared::server::channel::ServerChannel;
+use neia_shared::server::message::MessageTarget;
+use neia_shared::server::response::ServerResponse;
+use neia_shared::{JoinSnapshot, Player, Registry, ServerError, UserData, invalid_state};
+use renet2::{ClientId, RenetServer};
 
 use crate::AppState;
-use crate::server::sender::send_err_message;
-use crate::server::session::{GameSession, SessionState};
+use crate::server::sender::{send_err_message, send_message};
+use crate::server::session::SessionState;
 
-use super::helpers::{broadcast_deltas, push_delta};
+fn encode_error(error: postcard::Error) -> ServerError {
+    ServerError::EncodeError(Some(error.to_string().into()))
+}
 
-/// Handle player joining lobby.
-fn handle_lobby_join(
-    lobby: &mut LobbyState,
-    user_data: UserData,
-    deltas: &mut Vec<DeltaData>,
-) -> Result<(), ServerError> {
-    let player_id = user_data.id;
-    let player_name = user_data.name.clone();
-    let team_id = user_data.team_id;
-
-    lobby
-        .add_player(
-            player_id,
-            team_id,
-            player_name.clone(),
-            user_data.role_id.clone(),
-        )
-        .map_err(|e| invalid_state!(e.to_string()))?;
-
-    tracing::info!(
-        "Player {} ({}) joined lobby (team: {:?})",
-        player_name,
-        player_id,
-        team_id
-    );
-
-    push_delta(
-        deltas,
-        PlayerJoinedLobby {
-            player_id,
-            name: player_name,
-        },
-    );
-
-    // Broadcast team assignment delta if teams are enabled
-    if let Some(tid) = team_id {
-        push_delta(
-            deltas,
-            PlayerJoinedTeam {
-                player_id,
-                team_id: tid,
-            },
-        );
+fn add_player(session: &mut SessionState, user: &UserData) -> Result<Vec<DeltaData>, ServerError> {
+    match session {
+        SessionState::Lobby(lobby) => {
+            let mut changes = vec![
+                DeltaData::from_delta(&PlayerJoinedLobby {
+                    player_id: user.id,
+                    name: user.name.clone(),
+                })
+                .map_err(encode_error)?,
+            ];
+            if let Some(team_id) = user.team_id {
+                changes.push(
+                    DeltaData::from_delta(&PlayerJoinedTeam {
+                        player_id: user.id,
+                        team_id,
+                    })
+                    .map_err(encode_error)?,
+                );
+            }
+            lobby.add_player(
+                user.id,
+                user.team_id,
+                user.name.clone(),
+                user.role_id.clone(),
+            )?;
+            Ok(changes)
+        }
+        SessionState::InGame(game) => {
+            if game.state.has_player(user.id) {
+                return Err(invalid_state!("Player is already in the game"));
+            }
+            let player = Player::new(
+                user.id,
+                user.name.clone(),
+                user.team_id,
+                user.role_id.clone(),
+            );
+            let change =
+                DeltaData::from_delta(&PlayerJoinedGame(player.clone())).map_err(encode_error)?;
+            game.state.add_player(player);
+            Ok(vec![change])
+        }
+        SessionState::Finished { .. } => Err(invalid_state!("Game is finished")),
     }
-
-    Ok(())
 }
 
-/// Handle player joining a running game (mid-game join).
-fn handle_mid_game_join(
-    game: &mut GameSession,
-    user_data: UserData,
-    _deltas: &mut Vec<DeltaData>,
-) -> Result<(), ServerError> {
-    let player_id = user_data.id;
-    let player_name = user_data.name.clone();
-    let team_id = user_data.team_id;
-
-    let player = Player::new(player_id, user_data.name, team_id, None);
-    game.state.add_player(player);
-
-    tracing::info!("Player {} ({}) joined running game", player_name, player_id);
-
-    // Game-specific spawning logic would go here (via a hook or callback)
-
-    Ok(())
+fn join_response(
+    session: &SessionState,
+    registry: &Registry,
+    user: &UserData,
+    tick: u64,
+) -> Result<ServerResponse, ServerError> {
+    let snapshot = JoinSnapshot {
+        user: user.clone(),
+        session: session.snapshot()?,
+    };
+    let mut response = ServerResponse::single(tick, snapshot).map_err(encode_error)?;
+    if let SessionState::InGame(game) = session {
+        response
+            .deltas
+            .extend(registry.game_snapshot(&game.state, user.id)?);
+    }
+    Ok(response)
 }
 
-/// Main connection handler.
 pub async fn handle_player_connect(
     server: &mut RenetServer,
     app_state: &AppState,
-    client_id: u64,
-    user_data: UserData,
+    client_id: ClientId,
+    user: UserData,
     tick: u64,
 ) -> bool {
-    let player_id = user_data.id;
-
-    let mut session_guard = app_state.server_state.session.write().await;
-    let mut deltas = Vec::new();
-
-    let result = match &mut *session_guard {
-        SessionState::Lobby(lobby) => handle_lobby_join(lobby, user_data, &mut deltas),
-        SessionState::InGame(game) => handle_mid_game_join(game, user_data, &mut deltas),
-        SessionState::Finished { .. } => {
-            tracing::warn!("Player tried to connect to finished game");
-            drop(session_guard);
-
-            let error = invalid_state!("Game is finished");
-            let _ = send_err_message(server, client_id, error, tick).await;
-            server.disconnect(client_id);
-            return false;
-        }
-    };
-
-    drop(session_guard);
-
-    if let Err(e) = result {
-        tracing::error!("Failed to handle player connect: {}", e);
-        let _ = send_err_message(server, client_id, e, tick).await;
+    if let Err(error) = admit(server, app_state, client_id, user, tick).await {
+        tracing::warn!(client_id, %error, "Join rejected");
+        let _ = send_err_message(server, client_id, error, tick).await;
         server.disconnect(client_id);
         return false;
     }
-
-    {
-        let mut client_map = app_state.server_state.client_map.lock().await;
-        client_map.insert(client_id, player_id);
-    }
-
-    if let Err(e) = broadcast_deltas(server, tick, deltas).await {
-        tracing::error!("Failed to broadcast connection deltas: {}", e);
-    }
-
     true
+}
+
+async fn admit(
+    server: &mut RenetServer,
+    app: &AppState,
+    client_id: ClientId,
+    mut user: UserData,
+    tick: u64,
+) -> Result<(), ServerError> {
+    let state = &app.server_state;
+    let mut connections = state.client_map.lock().await;
+    if connections.contains_key(&client_id) || connections.values().any(|id| *id == user.id) {
+        return Err(invalid_state!("Player is already connected"));
+    }
+
+    let mut session = state.session.write().await;
+    user.team_id = session.team_for_join(app.config.lobby_config(), user.team_id)?;
+    let changes = add_player(&mut session, &user)?;
+    let initial = match join_response(&session, &app.registry, &user, tick) {
+        Ok(response) => {
+            send_message(
+                server,
+                MessageTarget::Single(client_id),
+                response,
+                ServerChannel::Gameplay,
+                None,
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
+    if let Err(error) = initial {
+        match &mut *session {
+            SessionState::Lobby(lobby) => {
+                lobby.remove_player(user.id);
+            }
+            SessionState::InGame(game) => {
+                let _ = game.state.remove_player(user.id);
+            }
+            SessionState::Finished { .. } => {}
+        }
+        return Err(error);
+    }
+
+    state.resume_tokens.lock().await.connected(user.id);
+    connections.insert(client_id, user.id);
+    let mut owner = state.owner_info.lock().await;
+    if owner.player_id.is_none() || owner.player_id == Some(user.id) {
+        owner.player_id = Some(user.id);
+        owner.cid = Some(client_id);
+    }
+    drop(owner);
+    drop(session);
+    drop(connections);
+
+    let response = ServerResponse {
+        tick,
+        deltas: changes,
+        error: None,
+    };
+    if let Err(error) = send_message(
+        server,
+        MessageTarget::AllExceptOne(client_id),
+        response,
+        ServerChannel::Gameplay,
+        None,
+    )
+    .await
+    {
+        tracing::warn!(client_id, %error, "Could not announce player join");
+    }
+    Ok(())
 }

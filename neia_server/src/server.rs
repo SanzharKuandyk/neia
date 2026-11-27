@@ -3,7 +3,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use neia_shared::ServerError;
-use renet::RenetServer;
+use renet2::RenetServer;
 use tokio::sync::Mutex;
 use tokio::time::Interval;
 
@@ -13,6 +13,7 @@ use crate::config::metrics::{
 };
 
 pub mod handlers;
+mod identity;
 pub mod sender;
 pub mod session;
 pub mod state;
@@ -61,6 +62,9 @@ pub async fn run(
     }
 
     tracing::debug!("Session reset to lobby during server shutdown");
+    app_state.server_state.client_map.lock().await.clear();
+    *app_state.server_state.owner_info.lock().await = Default::default();
+    *app_state.server_state.resume_tokens.lock().await = Default::default();
     tracing::info!("Game server has shut down.");
     Ok(())
 }

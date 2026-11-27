@@ -4,7 +4,7 @@ use neia_shared::server::DeltaData;
 use neia_shared::server::channel::ServerChannel;
 use neia_shared::server::message::MessageTarget;
 use neia_shared::server::response::ServerResponse;
-use renet::RenetServer;
+use renet2::RenetServer;
 
 use crate::server::sender::send_message;
 use crate::server::state::ServerState;

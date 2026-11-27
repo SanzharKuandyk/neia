@@ -59,6 +59,8 @@ pub struct ServerRuntimeConfig {
     pub max_clients: usize,
     pub delta_time_ms: u64,
     pub token_expire_seconds: u64,
+    #[serde(default = "default_resume_window_seconds")]
+    pub resume_window_seconds: u64,
     pub timeout_seconds: i32,
     #[serde(default = "default_max_messages_per_tick")]
     pub max_messages_per_tick: usize,
@@ -142,6 +144,9 @@ fn default_connection_channel_memory_bytes() -> usize {
 }
 fn default_bind_ip() -> String {
     "127.0.0.1".to_string()
+}
+fn default_resume_window_seconds() -> u64 {
+    300
 }
 fn default_max_messages_per_tick() -> usize {
     100

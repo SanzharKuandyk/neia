@@ -4,22 +4,21 @@ use neia_shared::ServerError;
 use neia_shared::server::channel::ServerChannel;
 use neia_shared::server::response::ServerResponse;
 use neia_shared::{ConnectionHello, UserData};
-use renet::RenetClient;
+use renet2::RenetClient;
 
 use crate::error::ClientStatus;
 use crate::events::{ClientEvent, IncomingBatch};
 use crate::transport::ClientTransport;
 
-pub(crate) fn poll(
+pub(crate) fn update_connection(
     client: &mut RenetClient,
     transport: &mut ClientTransport,
     last_poll: &mut Instant,
     last_status: &mut ClientStatus,
     user_data: &UserData,
     hello_sent: &mut bool,
-) -> (Vec<ClientEvent>, Vec<IncomingBatch>) {
+) -> Vec<ClientEvent> {
     let mut events = Vec::new();
-    let mut batches = Vec::new();
     let now = Instant::now();
     let dt = now.saturating_duration_since(*last_poll);
     *last_poll = now;
@@ -58,19 +57,10 @@ pub(crate) fn poll(
         events.push(ClientEvent::StatusChanged(status));
     }
 
-    for channel in [
-        ServerChannel::Snapshots,
-        ServerChannel::Gameplay,
-        ServerChannel::Errors,
-        ServerChannel::Chat,
-    ] {
-        collect_channel_batches(client, channel, &mut events, &mut batches);
-    }
-
-    (events, batches)
+    events
 }
 
-fn collect_channel_batches(
+pub(crate) fn collect_channel_batches(
     client: &mut RenetClient,
     channel: ServerChannel,
     events: &mut Vec<ClientEvent>,

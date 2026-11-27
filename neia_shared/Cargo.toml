@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+renet2.workspace = true
 async-trait.workspace = true
 hashbrown.workspace = true
 postcard.workspace = true

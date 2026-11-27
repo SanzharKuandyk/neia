@@ -3,9 +3,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use neia_shared::{ServerError, UserData};
-use renet::RenetServer;
-use renet_netcode::{
-    NetcodeServerTransport, ServerAuthentication, ServerConfig as NetcodeServerConfig,
+use renet2::RenetServer;
+use renet2_netcode::{
+    NativeSocket, NetcodeServerTransport, ServerAuthentication, ServerSetupConfig,
 };
 
 use crate::AppState;
@@ -50,13 +50,26 @@ impl NetcodeTransport {
             .map_err(|err| {
                 ServerError::InitializationError(Some(format!("System time error: {err}").into()))
             })?;
-        let netcode_config = NetcodeServerConfig {
+        let lifetime = u16::try_from(config.token_expire_seconds).map_err(|_| {
+            ServerError::ConfigurationError {
+                config_type: Some("server.token_expire_seconds".into()),
+                reason: "Token lifetime must fit in 65535 seconds".into(),
+            }
+        })?;
+        let netcode_config = ServerSetupConfig {
+            max_token_lifetime: if app_state.config.args.no_auth {
+                lifetime.max(300)
+            } else {
+                lifetime
+            },
             current_time,
             max_clients: config.max_clients,
             protocol_id: app_state.config.app.network.protocol_id,
-            public_addresses: vec![addr],
+            socket_addresses: vec![vec![addr]],
             authentication,
         };
+        let socket = NativeSocket::new(socket)
+            .map_err(|err| ServerError::InitializationError(Some(err.to_string().into())))?;
         let transport = NetcodeServerTransport::new(netcode_config, socket).map_err(|err| {
             ServerError::InitializationError(Some(
                 format!("Failed to create netcode transport: {err}").into(),
@@ -72,7 +85,7 @@ impl NetcodeTransport {
         server: &mut RenetServer,
     ) -> Result<(), ServerError> {
         self.transport.update(delta_time, server).map_err(|err| {
-            ServerError::RenetError(Some(format!("Netcode update failed: {err}").into()))
+            ServerError::RenetError(Some(format!("Netcode update failed: {err:?}").into()))
         })
     }
 
@@ -103,10 +116,10 @@ mod tests {
 
     use neia_shared::server::channel::ServerChannel;
     use neia_shared::{ConnectionHello, NetworkConfig, UserData};
-    use renet::{RenetClient, RenetServer, ServerEvent};
-    use renet_netcode::{
-        ClientAuthentication, NETCODE_USER_DATA_BYTES, NetcodeClientTransport,
-        NetcodeServerTransport, ServerAuthentication, ServerConfig,
+    use renet2::{RenetClient, RenetServer, ServerEvent};
+    use renet2_netcode::{
+        ClientAuthentication, NETCODE_USER_DATA_BYTES, NativeSocket, NetcodeClientTransport,
+        NetcodeServerTransport, ServerAuthentication, ServerSetupConfig,
     };
     use uuid::Uuid;
 
@@ -119,14 +132,15 @@ mod tests {
         let server_addr = server_socket.local_addr().expect("server address");
         let mut server = RenetServer::new(connection_config(&network));
         let mut server_transport = NetcodeServerTransport::new(
-            ServerConfig {
+            ServerSetupConfig {
+                max_token_lifetime: 300,
                 current_time: Duration::ZERO,
                 max_clients: 2,
                 protocol_id: network.protocol_id,
-                public_addresses: vec![server_addr],
+                socket_addresses: vec![vec![server_addr]],
                 authentication: ServerAuthentication::Unsecure,
             },
-            server_socket,
+            NativeSocket::new(server_socket).unwrap(),
         )
         .expect("server transport");
 
@@ -140,16 +154,17 @@ mod tests {
         let mut user_data = [0; NETCODE_USER_DATA_BYTES];
         user_data[..encoded.len()].copy_from_slice(&encoded);
         let client_socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("client bind");
-        let mut client = RenetClient::new(connection_config(&network));
+        let mut client = RenetClient::new(connection_config(&network), false);
         let mut client_transport = NetcodeClientTransport::new(
             Duration::ZERO,
             ClientAuthentication::Unsecure {
+                socket_id: neia_shared::server::channel::UDP_SOCKET_ID,
                 protocol_id: network.protocol_id,
                 client_id: 42,
                 server_addr,
                 user_data: Some(user_data),
             },
-            client_socket,
+            NativeSocket::new(client_socket).unwrap(),
         )
         .expect("client transport");
 

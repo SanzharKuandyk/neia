@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use metrics::{counter, gauge, histogram};
 //use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
-use renet::RenetServer;
+use renet2::RenetServer;
 
 // Global Prometheus handle to expose via HTTP
 //pub static PROM_HANDLE: LazyLock<PrometheusHandle> = LazyLock::new(|| {
@@ -49,7 +49,7 @@ pub fn record_network_metrics(server: &RenetServer) {
 
         let client_label = client_id.to_string();
 
-        gauge!("client_rtt_seconds", "client_id" => client_label.clone()).set(rtt / 1000.0);
+        gauge!("client_rtt_seconds", "client_id" => client_label.clone()).set(rtt);
         gauge!("client_packet_loss_ratio", "client_id" => client_label.clone()).set(packet_loss);
         gauge!("client_bytes_sent_per_sec", "client_id" => client_label.clone()).set(bytes_sent);
         gauge!("client_bytes_received_per_sec", "client_id" => client_label.clone())

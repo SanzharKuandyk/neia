@@ -6,6 +6,10 @@ use crate::error::ClientStatus;
 
 #[derive(Debug)]
 pub enum ClientEvent {
+    Joined {
+        tick: u64,
+        snapshot: neia_shared::JoinSnapshot,
+    },
     StatusChanged(ClientStatus),
     Error(ServerError),
 }

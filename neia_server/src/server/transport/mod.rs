@@ -1,9 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use neia_shared::server::channel::ServerChannel;
-use neia_shared::{NetworkConfig, ServerError, TransportMode};
-use renet::{ChannelConfig, ConnectionConfig, RenetServer, SendType};
+pub use neia_shared::server::channel::connection_config;
+use neia_shared::{ServerError, TransportMode};
+use renet2::RenetServer;
 use uuid::Uuid;
 
 use crate::AppState;
@@ -78,47 +78,5 @@ impl ServerTransport {
             #[cfg(feature = "steam")]
             Self::Steam(transport) => transport.disconnect_all(server),
         }
-    }
-}
-
-pub fn connection_config(network: &NetworkConfig) -> ConnectionConfig {
-    let channels = vec![
-        ChannelConfig {
-            channel_id: ServerChannel::Gameplay.into(),
-            max_memory_usage_bytes: network.gameplay_channel_memory_bytes,
-            send_type: SendType::ReliableOrdered {
-                resend_time: Duration::from_millis(network.resend_time_ms),
-            },
-        },
-        ChannelConfig {
-            channel_id: ServerChannel::Snapshots.into(),
-            max_memory_usage_bytes: network.snapshots_channel_memory_bytes,
-            send_type: SendType::ReliableUnordered {
-                resend_time: Duration::from_millis(network.resend_time_ms),
-            },
-        },
-        ChannelConfig {
-            channel_id: ServerChannel::Chat.into(),
-            max_memory_usage_bytes: network.chat_channel_memory_bytes,
-            send_type: SendType::Unreliable,
-        },
-        ChannelConfig {
-            channel_id: ServerChannel::Errors.into(),
-            max_memory_usage_bytes: network.errors_channel_memory_bytes,
-            send_type: SendType::Unreliable,
-        },
-        ChannelConfig {
-            channel_id: ServerChannel::Connection.into(),
-            max_memory_usage_bytes: network.connection_channel_memory_bytes,
-            send_type: SendType::ReliableOrdered {
-                resend_time: Duration::from_millis(network.resend_time_ms),
-            },
-        },
-    ];
-
-    ConnectionConfig {
-        available_bytes_per_tick: network.available_bytes_per_tick,
-        server_channels_config: channels.clone(),
-        client_channels_config: channels,
     }
 }

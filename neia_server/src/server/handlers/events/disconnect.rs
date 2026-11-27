@@ -3,7 +3,7 @@ use neia_defaults::deltas::player_left_lobby::PlayerLeftLobby;
 use neia_shared::server::channel::ServerChannel;
 use neia_shared::server::message::MessageTarget;
 use neia_shared::server::response::ServerResponse;
-use renet::RenetServer;
+use renet2::RenetServer;
 
 use crate::AppState;
 use crate::server::sender::send_message;
@@ -23,6 +23,17 @@ pub async fn handle_player_disconnect(
     };
 
     if let Some(player_id) = player_id_opt {
+        app_state
+            .server_state
+            .resume_tokens
+            .lock()
+            .await
+            .disconnected(player_id, std::time::Instant::now());
+        let mut owner = app_state.server_state.owner_info.lock().await;
+        if owner.cid == Some(client_id) {
+            owner.cid = None;
+        }
+        drop(owner);
         let mut session_guard = app_state.server_state.session.write().await;
 
         match &mut *session_guard {

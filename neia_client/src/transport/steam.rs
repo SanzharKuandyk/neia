@@ -1,6 +1,6 @@
 use neia_shared::NetworkConfig;
-use renet::RenetClient;
-use renet_steam::{
+use renet2::RenetClient;
+use renet2_steam::{
     SteamClientTransport,
     steamworks::{Client, SteamId},
 };
@@ -24,10 +24,10 @@ impl SteamTransport {
             .map_err(|err| ClientError::Network(format!("Failed to initialize Steam: {err}")))?;
         client.networking_utils().init_relay_network_access();
         let host = SteamId::from_raw(info.host_steam_id);
-        let transport = SteamClientTransport::new(client.clone(), &host).map_err(|err| {
+        let transport = SteamClientTransport::new(&client, &host).map_err(|err| {
             ClientError::Network(format!("Failed to connect Steam transport: {err}"))
         })?;
-        let renet = RenetClient::new(connection_config(network));
+        let renet = RenetClient::new(connection_config(network), false);
         Ok((renet, Self { client, transport }))
     }
 
