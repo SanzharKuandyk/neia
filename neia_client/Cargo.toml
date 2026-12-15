@@ -7,13 +7,10 @@ edition = "2024"
 hex = "0.4.3"
 neia_shared = { path = "../neia_shared" }
 postcard.workspace = true
-rand = "0.10.1"
-renet2.workspace = true
-renet2_netcode.workspace = true
-renet2_steam = { workspace = true, optional = true }
+sapsan = { workspace = true, features = ["dtls"] }
 serde.workspace = true
 uuid.workspace = true
 
 [features]
 default = []
-steam = ["dep:renet2_steam"]
+steam = ["sapsan/steam"]

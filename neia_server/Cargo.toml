@@ -19,14 +19,11 @@ neia_shared = { path = "../neia_shared" }
 clap = { version = "4.6.0", features = ["derive"] }
 metrics = "0.24.3"
 postcard.workspace = true
-rand = "0.10.0"
-renet2.workspace = true
-renet2_netcode.workspace = true
-renet2_steam = { workspace = true, optional = true }
+sapsan = { workspace = true, features = ["dtls"] }
 serde.workspace = true
 tokio = { version = "1.50.0", features = ["full"] }
 tracing = "0.1.44"
-tracing-appender = "0.2.4"
+tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt", "json"] }
 serde_json = "1.0.149"
 uuid.workspace = true
@@ -45,4 +42,4 @@ hex = "0.4.3"
 
 [features]
 default = []
-steam = ["dep:renet2_steam"]
+steam = ["sapsan/steam"]

@@ -1,77 +1,82 @@
-use neia_shared::server::channel::connection_config;
-use std::time::Duration;
+use std::{io, time::Instant};
 
-use neia_shared::{NetworkConfig, UserData};
-use renet2::RenetClient;
+use neia_shared::{NetworkConfig, UserData, server::channel::NeiaChannels};
+use sapsan::{
+    DefaultProfile,
+    transport::{ClientTransport, ClientTransportEvent, TransportError},
+};
 
-use crate::config::ConnectTarget;
-use crate::error::ClientError;
+use crate::{config::ConnectTarget, error::ClientError};
 
-mod netcode;
+mod dtls;
 #[cfg(feature = "steam")]
 mod steam;
 
-use netcode::NetcodeTransport;
-#[cfg(feature = "steam")]
-use steam::SteamTransport;
+pub(crate) type SapsanClient = sapsan::Client<NeiaChannels, DefaultProfile, NeiaClientTransport>;
 
-pub(crate) enum ClientTransport {
-    Netcode(Box<NetcodeTransport>),
+pub(crate) enum NeiaClientTransport {
+    Dtls(Box<sapsan::DtlsClient>),
     #[cfg(feature = "steam")]
-    Steam(Box<SteamTransport>),
+    Steam(Box<sapsan::SteamClient>),
 }
 
-impl ClientTransport {
-    pub(crate) fn new(
+impl NeiaClientTransport {
+    pub(crate) fn connect(
         network: &NetworkConfig,
         target: ConnectTarget,
         user_data: &UserData,
-        current_time: Duration,
-    ) -> Result<(RenetClient, Self), ClientError> {
+        now: Instant,
+    ) -> Result<SapsanClient, ClientError> {
         match target {
-            ConnectTarget::Netcode(target) => {
-                NetcodeTransport::new(network, target, user_data, current_time)
-                    .map(|(client, transport)| (client, Self::Netcode(Box::new(transport))))
-            }
+            ConnectTarget::Dtls(target) => dtls::connect(network, target, user_data, now),
             #[cfg(feature = "steam")]
-            ConnectTarget::Steam(info) => SteamTransport::new(network, info)
-                .map(|(client, transport)| (client, Self::Steam(Box::new(transport)))),
+            ConnectTarget::Steam(info) => steam::connect(network, info, now),
         }
     }
+}
 
-    pub(crate) fn update(
+impl ClientTransport for NeiaClientTransport {
+    fn poll(
         &mut self,
-        dt: Duration,
-        client: &mut RenetClient,
-    ) -> Result<(), ClientError> {
+        now: Instant,
+        on_event: &mut dyn FnMut(ClientTransportEvent<'_>),
+    ) -> io::Result<()> {
         match self {
-            Self::Netcode(transport) => transport.update(dt, client),
+            Self::Dtls(inner) => inner.poll(now, on_event),
             #[cfg(feature = "steam")]
-            Self::Steam(transport) => transport.update(client),
+            Self::Steam(inner) => inner.poll(now, on_event),
         }
     }
 
-    pub(crate) fn send_packets(&mut self, client: &mut RenetClient) -> Result<(), ClientError> {
+    fn can_send(&self) -> bool {
         match self {
-            Self::Netcode(transport) => transport.send_packets(client),
+            Self::Dtls(inner) => inner.can_send(),
             #[cfg(feature = "steam")]
-            Self::Steam(transport) => transport.send_packets(client),
+            Self::Steam(inner) => inner.can_send(),
         }
     }
 
-    pub(crate) fn disconnect(&mut self) {
+    fn send(&mut self, plaintext: &[u8]) -> Result<(), TransportError> {
         match self {
-            Self::Netcode(transport) => transport.disconnect(),
+            Self::Dtls(inner) => inner.send(plaintext),
             #[cfg(feature = "steam")]
-            Self::Steam(transport) => transport.disconnect(),
+            Self::Steam(inner) => inner.send(plaintext),
         }
     }
 
-    pub(crate) fn disconnect_reason(&self) -> Option<String> {
+    fn flush(&mut self) -> io::Result<bool> {
         match self {
-            Self::Netcode(transport) => transport.disconnect_reason(),
+            Self::Dtls(inner) => inner.flush(),
             #[cfg(feature = "steam")]
-            Self::Steam(transport) => transport.disconnect_reason(),
+            Self::Steam(inner) => inner.flush(),
+        }
+    }
+
+    fn close(&mut self) {
+        match self {
+            Self::Dtls(inner) => inner.close(),
+            #[cfg(feature = "steam")]
+            Self::Steam(inner) => inner.close(),
         }
     }
 }

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use hashbrown::HashMap;
 use neia_shared::game::config::GameConfig;
@@ -9,19 +11,19 @@ use neia_shared::server::message::MessageTarget;
 use neia_shared::server::plugin::PluginInfo;
 use neia_shared::server::response::ServerResponse;
 use neia_shared::{ServerError, not_found};
-use renet2::{Bytes, ClientId, RenetServer};
 use uuid::Uuid;
 
-use crate::server::sender::{check_send_capacity, send_err_message, send_message};
+use crate::server::sender::{send_err_message, send_message};
 use crate::server::session::GameSession;
+use crate::server::transport::GameServer;
 
 pub struct HandlerContext<'a> {
     config: &'a GameConfig,
     client_id: u64,
     player_id: Uuid,
-    server: &'a mut RenetServer,
+    server: &'a mut GameServer,
     game_state: &'a mut GameState,
-    client_map: &'a HashMap<ClientId, Uuid>,
+    client_map: &'a HashMap<u64, Uuid>,
     tick: u64,
     deltas: Vec<DeltaData>,
     plugins: &'a [PluginInfo],
@@ -31,9 +33,9 @@ impl<'a> HandlerContext<'a> {
     pub fn new(
         client_id: u64,
         player_id: Uuid,
-        server: &'a mut RenetServer,
+        server: &'a mut GameServer,
         session: &'a mut GameSession,
-        client_map: &'a HashMap<ClientId, Uuid>,
+        client_map: &'a HashMap<u64, Uuid>,
         tick: u64,
         plugins: &'a [PluginInfo],
     ) -> Result<Self, ServerError> {
@@ -97,7 +99,7 @@ impl<'a> ServerContext for HandlerContext<'a> {
         channel: ServerChannel,
     ) -> Result<(), ServerError> {
         if let MessageTarget::Team(team_id) = target {
-            let bytes = Bytes::from(
+            let bytes: Arc<[u8]> = Arc::from(
                 resp.to_bytes()
                     .map_err(|err| ServerError::EncodeError(Some(err.to_string().into())))?,
             );
@@ -109,12 +111,12 @@ impl<'a> ServerContext for HandlerContext<'a> {
                     .get(player_id)
                     .and_then(|player| player.team_id);
                 if team == Some(team_id) {
-                    check_send_capacity(self.server, client_id, channel, bytes.len())?;
                     recipients.push(client_id);
                 }
             }
             for client_id in recipients {
-                self.server.send_message(client_id, channel, bytes.clone());
+                self.server
+                    .send_shared(client_id, channel, Arc::clone(&bytes))?;
             }
             return Ok(());
         }
@@ -139,13 +141,26 @@ impl<'a> ServerContext for HandlerContext<'a> {
 mod tests {
     use std::time::Instant;
 
-    use neia_shared::Player;
+    use neia_shared::{NetworkConfig, Player, UserData};
 
     use super::*;
 
+    fn test_network_config() -> NetworkConfig {
+        NetworkConfig {
+            protocol_id: 7,
+            available_bytes_per_tick: 60_000,
+            resend_time_ms: 200,
+            gameplay_channel_memory_bytes: 1024 * 1024,
+            snapshots_channel_memory_bytes: 1024 * 1024,
+            chat_channel_memory_bytes: 64 * 1024,
+            errors_channel_memory_bytes: 64 * 1024,
+            connection_channel_memory_bytes: 64 * 1024,
+        }
+    }
+
     #[tokio::test]
     async fn team_reply_only_reaches_connected_members_of_that_team() {
-        let mut server = RenetServer::new(Default::default());
+        let mut server = GameServer::new_memory(&test_network_config());
         let mut session = GameSession {
             config: GameConfig::default(),
             teams: HashMap::new(),
@@ -157,18 +172,26 @@ mod tests {
         };
         let mut connections = HashMap::new();
         let mut clients = Vec::new();
-        for (cid, team) in [(1, Some(0)), (2, Some(1)), (3, None), (4, Some(0))] {
+        for (idx, team) in [(1, Some(0)), (2, Some(1)), (3, None), (4, Some(0))] {
             let player_id = Uuid::new_v4();
+            let user = UserData {
+                id: player_id,
+                name: idx.to_string(),
+                team_id: team,
+                role_id: None,
+            };
             session
                 .state
-                .add_player(Player::new(player_id, cid.to_string(), team, None));
+                .add_player(Player::new(player_id, user.name.clone(), team, None));
+            let (cid, client) = server.connect_local_client(&user);
             connections.insert(cid, player_id);
-            clients.push((cid, server.new_local_client(cid), team));
+            clients.push((cid, client, team));
         }
 
+        let sender_cid = clients[0].0;
         let mut context = HandlerContext::new(
-            1,
-            connections[&1],
+            sender_cid,
+            connections[&sender_cid],
             &mut server,
             &mut session,
             &connections,
@@ -186,8 +209,8 @@ mod tests {
             .await
             .unwrap();
 
-        for (cid, mut client, team) in clients {
-            server.process_local_client(cid, &mut client).unwrap();
+        for (_cid, mut client, team) in clients {
+            server.pump_local_client(&mut client);
             let received = client.receive_message(ServerChannel::Gameplay);
             assert_eq!(received.is_some(), team == Some(0));
         }

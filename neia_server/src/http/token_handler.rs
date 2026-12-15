@@ -1,14 +1,12 @@
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use axum::http::StatusCode;
-use axum::{Json, extract::State};
-use neia_shared::{JoinRequest, JoinResponse, UserData};
-use renet2_netcode::ConnectToken;
+use axum::{Json, extract::State, http::StatusCode};
+use neia_shared::{JoinGrant, JoinRequest, JoinResponse, UserData};
 use uuid::Uuid;
 
-use crate::AppState;
+use crate::{AppState, server::transport::TransportIdentity};
 
 pub async fn token_handler(
     State(app_state): State<Arc<AppState>>,
@@ -54,7 +52,7 @@ pub async fn token_handler(
         .team_id
         .filter(|_| app_state.config.lobby_config().teams_enabled);
     user.role_id = req.role_id;
-    let token = encode_token(&app_state, &user)?;
+    let token = encode_grant(&app_state, &user, now)?;
     let resume_token = match req.resume_token {
         Some(token) => {
             tokens.refresh(token, now);
@@ -69,56 +67,36 @@ pub async fn token_handler(
     }))
 }
 
-fn encode_token(app_state: &AppState, user: &UserData) -> Result<String, StatusCode> {
-    let network = &app_state.config.app.network;
+fn encode_grant(app_state: &AppState, user: &UserData, now: Instant) -> Result<String, StatusCode> {
     let server = app_state.config.server_config();
-
-    let current_time = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
-        tracing::error!("System time error during token generation");
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-
     let server_ip: IpAddr = server
         .bind_ip
         .parse()
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let server_addr = SocketAddr::new(server_ip, server.port);
 
-    let client_id = rand::random::<u64>();
-    let private_key = &app_state.config.private_key;
+    let secret = app_state
+        .server_state
+        .join_tickets
+        .lock()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .issue(
+            TransportIdentity {
+                id: user.id,
+                name: user.name.clone(),
+            },
+            now,
+            Duration::from_secs(server.token_expire_seconds.max(1)),
+        );
 
-    let serialized = postcard::to_allocvec(user).map_err(|error| {
-        tracing::error!("Failed to encode user data: {}", error);
+    let grant = JoinGrant {
+        server_addr,
+        fingerprint: app_state.config.certificate.fingerprint().into_bytes(),
+        credential: secret.to_vec(),
+    };
+    let encoded = postcard::to_allocvec(&grant).map_err(|error| {
+        tracing::error!("Failed to encode join grant: {}", error);
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-
-    let mut user_data = [0u8; renet2_netcode::NETCODE_USER_DATA_BYTES];
-    user_data
-        .get_mut(..serialized.len())
-        .ok_or(StatusCode::BAD_REQUEST)?
-        .copy_from_slice(&serialized);
-
-    let token = ConnectToken::generate(
-        current_time,
-        network.protocol_id,
-        server.token_expire_seconds,
-        client_id,
-        server.timeout_seconds,
-        neia_shared::server::channel::UDP_SOCKET_ID,
-        vec![server_addr],
-        Some(&user_data),
-        private_key,
-    )
-    .map_err(|error| {
-        tracing::error!("Failed to generate token: {}", error);
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-
-    let mut buf = Vec::new();
-    token.write(&mut buf).map_err(|error| {
-        tracing::error!("Failed to write token: {}", error);
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-
-    Ok(hex::encode(buf))
+    Ok(hex::encode(encoded))
 }

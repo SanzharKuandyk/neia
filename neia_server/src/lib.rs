@@ -54,16 +54,15 @@ impl Server {
             }))
         };
 
-        let http_task =
-            (self.state.config.app.transport.mode == TransportMode::Netcode).then(|| {
-                let state = self.state.clone();
-                tokio::spawn(async move {
-                    http::run(state, async move {
-                        let _ = http_shutdown.recv().await;
-                    })
-                    .await
+        let http_task = (self.state.config.app.transport.mode == TransportMode::Dtls).then(|| {
+            let state = self.state.clone();
+            tokio::spawn(async move {
+                http::run(state, async move {
+                    let _ = http_shutdown.recv().await;
                 })
-            });
+                .await
+            })
+        });
         let http_future = async move {
             match http_task {
                 Some(task) => Some(task.await),

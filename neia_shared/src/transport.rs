@@ -7,14 +7,14 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum TransportMode {
     #[default]
-    Netcode,
+    Dtls,
     Steam,
 }
 
 impl fmt::Display for TransportMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Netcode => f.write_str("netcode"),
+            Self::Dtls => f.write_str("dtls"),
             Self::Steam => f.write_str("steam"),
         }
     }
@@ -25,9 +25,9 @@ impl FromStr for TransportMode {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value.trim().to_ascii_lowercase().as_str() {
-            "netcode" => Ok(Self::Netcode),
+            "dtls" => Ok(Self::Dtls),
             "steam" => Ok(Self::Steam),
-            _ => Err("transport must be `netcode` or `steam`".to_string()),
+            _ => Err("transport must be `dtls` or `steam`".to_string()),
         }
     }
 }
@@ -43,8 +43,9 @@ mod tests {
     use super::{ConnectionHello, TransportMode};
 
     #[test]
-    fn transport_mode_defaults_to_netcode() {
-        assert_eq!(TransportMode::default(), TransportMode::Netcode);
+    fn transport_mode_defaults_to_dtls() {
+        assert_eq!(TransportMode::default(), TransportMode::Dtls);
+        assert_eq!("dtls".parse(), Ok(TransportMode::Dtls));
         assert_eq!("steam".parse(), Ok(TransportMode::Steam));
     }
 

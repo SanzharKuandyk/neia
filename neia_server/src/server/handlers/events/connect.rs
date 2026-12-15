@@ -1,17 +1,22 @@
+use std::time::Instant;
+
 use neia_defaults::deltas::{
     player_joined_game::PlayerJoinedGame, player_joined_lobby::PlayerJoinedLobby,
     player_joined_team::PlayerJoinedTeam,
 };
-use neia_shared::server::DeltaData;
-use neia_shared::server::channel::ServerChannel;
-use neia_shared::server::message::MessageTarget;
-use neia_shared::server::response::ServerResponse;
-use neia_shared::{JoinSnapshot, Player, Registry, ServerError, UserData, invalid_state};
-use renet2::{ClientId, RenetServer};
+use neia_shared::{
+    JoinSnapshot, Player, Registry, ServerError, UserData, invalid_state,
+    server::{DeltaData, channel::ServerChannel, message::MessageTarget, response::ServerResponse},
+};
 
-use crate::AppState;
-use crate::server::sender::{send_err_message, send_message};
-use crate::server::session::SessionState;
+use crate::{
+    AppState,
+    server::{
+        sender::{send_err_message, send_message},
+        session::SessionState,
+        transport::GameServer,
+    },
+};
 
 fn encode_error(error: postcard::Error) -> ServerError {
     ServerError::EncodeError(Some(error.to_string().into()))
@@ -83,25 +88,25 @@ fn join_response(
 }
 
 pub async fn handle_player_connect(
-    server: &mut RenetServer,
+    server: &mut GameServer,
     app_state: &AppState,
-    client_id: ClientId,
+    client_id: u64,
     user: UserData,
     tick: u64,
 ) -> bool {
     if let Err(error) = admit(server, app_state, client_id, user, tick).await {
         tracing::warn!(client_id, %error, "Join rejected");
         let _ = send_err_message(server, client_id, error, tick).await;
-        server.disconnect(client_id);
+        server.disconnect(client_id, Instant::now());
         return false;
     }
     true
 }
 
 async fn admit(
-    server: &mut RenetServer,
+    server: &mut GameServer,
     app: &AppState,
-    client_id: ClientId,
+    client_id: u64,
     mut user: UserData,
     tick: u64,
 ) -> Result<(), ServerError> {

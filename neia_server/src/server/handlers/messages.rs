@@ -11,28 +11,27 @@ use neia_shared::server::message::MessageTarget;
 use neia_shared::server::registry::{DispatchClass, DispatchOutcome};
 use neia_shared::server::response::ServerResponse;
 use neia_shared::{ServerError, invalid_state};
-use renet2::{ClientId, RenetServer};
 
 use crate::AppState;
 use crate::server::sender::send_err_message;
-
-use super::context::HandlerContext;
+use crate::server::transport::GameServer;
 
 mod system_message_handler;
 
+use super::context::HandlerContext;
 use system_message_handler::handle_sys_message;
 
 /// Process all client messages for this tick.
 /// Returns accumulated deltas for batching with session deltas.
 pub async fn handle_messages(
-    server: &mut RenetServer,
+    server: &mut GameServer,
     app_state: Arc<AppState>,
     tick: u64,
     max_messages_per_tick: usize,
 ) -> Vec<DeltaData> {
     let mut all_deltas = Vec::new();
 
-    let client_ids = server.clients_id();
+    let client_ids = server.connected_client_ids();
 
     for client_id in client_ids {
         let player_id = match get_player_id_for_client(&app_state, client_id).await {
@@ -63,10 +62,7 @@ pub async fn handle_messages(
     all_deltas
 }
 
-async fn get_player_id_for_client(
-    app_state: &Arc<AppState>,
-    client_id: ClientId,
-) -> Option<uuid::Uuid> {
+async fn get_player_id_for_client(app_state: &Arc<AppState>, client_id: u64) -> Option<uuid::Uuid> {
     let client_map = app_state.server_state.client_map.lock().await;
     match client_map.get(&client_id).copied() {
         Some(pid) => Some(pid),
@@ -78,16 +74,16 @@ async fn get_player_id_for_client(
 }
 
 async fn process_reliable_messages(
-    server: &mut RenetServer,
+    server: &mut GameServer,
     app_state: &Arc<AppState>,
-    client_id: ClientId,
+    client_id: u64,
     player_id: uuid::Uuid,
     tick: u64,
     max_messages_per_tick: usize,
 ) -> Vec<DeltaData> {
     let mut deltas = Vec::new();
     for _ in 0..max_messages_per_tick {
-        let Some(bytes) = server.receive_message(client_id, ServerChannel::Gameplay) else {
+        let Some(bytes) = server.receive(client_id, ServerChannel::Gameplay) else {
             break;
         };
 
@@ -212,14 +208,14 @@ async fn process_reliable_messages(
 }
 
 fn process_unreliable_messages(
-    server: &mut RenetServer,
-    client_id: ClientId,
+    server: &mut GameServer,
+    client_id: u64,
     player_id: uuid::Uuid,
     max_messages_per_tick: usize,
     deltas: &mut Vec<DeltaData>,
 ) {
     for _ in 0..max_messages_per_tick {
-        let Some(bytes) = server.receive_message(client_id, ServerChannel::Chat) else {
+        let Some(bytes) = server.receive(client_id, ServerChannel::Chat) else {
             break;
         };
         if let Ok(chat_msg) = Chat::from_bytes(&bytes) {

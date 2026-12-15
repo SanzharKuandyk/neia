@@ -7,11 +7,11 @@ use neia_defaults::messages::ready::Ready;
 use neia_defaults::messages::start_game::StartGame;
 use neia_shared::ServerError;
 use neia_shared::server::DeltaData;
-use renet2::{ClientId, RenetServer};
 use uuid::Uuid;
 
 use crate::AppState;
 use crate::server::sender::send_err_message;
+use crate::server::transport::GameServer;
 
 pub mod add_team;
 pub mod ready;
@@ -23,9 +23,9 @@ use self::start_game::handle_game_start;
 
 pub async fn handle_sys_message(
     msg_any: Box<dyn Any + Send>,
-    server: &mut RenetServer,
+    server: &mut GameServer,
     app_state: &Arc<AppState>,
-    client_id: ClientId,
+    client_id: u64,
     player_id: Uuid,
     tick: u64,
     deltas: &mut Vec<DeltaData>,

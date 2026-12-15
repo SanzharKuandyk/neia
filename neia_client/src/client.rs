@@ -1,21 +1,25 @@
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use neia_shared::client::message::{Message, encode_message};
-use neia_shared::server::channel::ServerChannel;
-use neia_shared::server::delta::Delta;
-use neia_shared::{JoinResponse, JoinSnapshot, NetworkConfig, UserData};
-use renet2::RenetClient;
+use neia_shared::{
+    JoinGrant, JoinResponse, JoinSnapshot, NetworkConfig, UserData,
+    client::message::{Message, encode_message},
+    server::{
+        channel::{NeiaChannels, ServerChannel},
+        delta::Delta,
+    },
+};
 
-use crate::config::{ClientConfig, ConnectTarget, NetcodeConnectTarget, RemoteConnectInfo};
-use crate::error::{ClientError, ClientStatus};
-use crate::events::{ClientEvent, IncomingBatch};
-use crate::{poll, transport};
+use crate::{
+    config::{ClientConfig, ConnectTarget, DtlsConnectTarget},
+    error::{ClientError, ClientStatus},
+    events::{ClientEvent, IncomingBatch},
+    poll,
+    transport::{NeiaClientTransport, SapsanClient},
+};
 
 pub struct Client {
     user_data: UserData,
-    client: RenetClient,
-    transport: transport::ClientTransport,
-    last_poll: Instant,
+    client: SapsanClient,
     last_status: ClientStatus,
     hello_sent: bool,
     joined_at: Option<u64>,
@@ -24,44 +28,37 @@ pub struct Client {
 impl Client {
     pub fn connect(config: ClientConfig, target: ConnectTarget) -> Result<Self, ClientError> {
         let ClientConfig { network, user_data } = config;
-        let current_time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|err| ClientError::Network(err.to_string()))?;
-        let (client, transport) =
-            transport::ClientTransport::new(&network, target, &user_data, current_time)?;
+        let client = NeiaClientTransport::connect(&network, target, &user_data, Instant::now())?;
 
         Ok(Self {
             user_data,
             client,
-            transport,
-            last_poll: Instant::now(),
             last_status: ClientStatus::Connecting,
             hello_sent: false,
             joined_at: None,
         })
     }
 
-    /// Opens the secure Netcode connection described by an HTTP join response.
+    /// Opens the pinned DTLS connection described by an HTTP join response.
     pub fn connect_with_grant(
         network: NetworkConfig,
         grant: &JoinResponse,
     ) -> Result<Self, ClientError> {
         let bytes =
             hex::decode(&grant.token).map_err(|err| ClientError::Decode(err.to_string()))?;
+        let join_grant: JoinGrant =
+            postcard::from_bytes(&bytes).map_err(|err| ClientError::Decode(err.to_string()))?;
         Self::connect(
             ClientConfig {
                 network,
                 user_data: grant.user.clone(),
             },
-            ConnectTarget::Netcode(NetcodeConnectTarget::Remote(
-                RemoteConnectInfo::SecureToken(bytes),
-            )),
+            ConnectTarget::Dtls(DtlsConnectTarget::Grant(join_grant)),
         )
     }
 
     pub fn disconnect(&mut self) -> Result<(), ClientError> {
-        self.client.disconnect();
-        self.transport.disconnect();
+        let _ = self.client.disconnect(Instant::now());
         self.last_status = ClientStatus::Disconnected;
         Ok(())
     }
@@ -76,14 +73,14 @@ impl Client {
     }
 
     pub fn round_trip_time(&self) -> Duration {
-        Duration::from_secs_f64(self.client.rtt())
+        self.client
+            .stats(Instant::now())
+            .map_or(Duration::ZERO, |stats| stats.rtt)
     }
 
     pub fn poll_events(&mut self) -> (Vec<ClientEvent>, Vec<IncomingBatch>) {
         let mut events = poll::update_connection(
             &mut self.client,
-            &mut self.transport,
-            &mut self.last_poll,
             &mut self.last_status,
             &self.user_data,
             &mut self.hello_sent,
@@ -138,8 +135,8 @@ impl Client {
                 events.push(ClientEvent::Error(neia_shared::ServerError::DecodeError(
                     Some(error.to_string().into()),
                 )));
-                self.client.disconnect();
-                self.transport.disconnect();
+                let _ = self.client.disconnect(Instant::now());
+                self.last_status = ClientStatus::Disconnected;
                 false
             }
         }
@@ -155,19 +152,10 @@ impl Client {
 
     /// Queues a reliable, ordered system or game message.
     pub fn send<M: Message>(&mut self, msg: &M) -> Result<(), ClientError> {
-        if self.client.is_disconnected() {
-            return Err(ClientError::Network("Client disconnected".into()));
-        }
         let bytes = encode_message(msg).map_err(|err| ClientError::Protocol(err.to_string()))?;
-        if !self
-            .client
-            .can_send_message(ServerChannel::Gameplay, bytes.len())
-        {
-            return Err(ClientError::Network(
-                "Insufficient gameplay send capacity".into(),
-            ));
-        }
-        self.client.send_message(ServerChannel::Gameplay, bytes);
+        self.client
+            .send(NeiaChannels::GAMEPLAY, bytes)
+            .map_err(|err| ClientError::Network(err.to_string()))?;
         Ok(())
     }
 }

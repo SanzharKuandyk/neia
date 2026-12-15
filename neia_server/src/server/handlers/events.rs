@@ -1,23 +1,26 @@
 use std::sync::Arc;
+use std::time::Instant;
 
 use hashbrown::HashMap;
-use neia_shared::server::channel::ServerChannel;
-use neia_shared::{ConnectionHello, UserData, validation_failed};
-use renet2::{RenetServer, ServerEvent};
+use neia_shared::{ConnectionHello, UserData, server::channel::ServerChannel, validation_failed};
+use sapsan::ServerEvent;
 
-use crate::AppState;
-use crate::server::sender::send_err_message;
-use crate::server::transport::{ServerTransport, TransportIdentity};
+use crate::{
+    AppState,
+    server::{
+        sender::send_err_message,
+        transport::{GameServer, TransportIdentity},
+    },
+};
 
 mod connect;
 mod disconnect;
 mod helpers;
+pub mod reconnect;
 mod spawn;
 
 pub use connect::handle_player_connect;
 pub use disconnect::handle_player_disconnect;
-
-pub mod reconnect;
 
 struct PendingConnection {
     identity: TransportIdentity,
@@ -50,59 +53,57 @@ impl PendingConnections {
 }
 
 pub async fn handle_events(
-    server: &mut RenetServer,
-    transport: &ServerTransport,
+    server: &mut GameServer,
     app_state: Arc<AppState>,
     tick: u64,
     pending: &mut PendingConnections,
 ) {
-    while let Some(event) = server.get_event() {
+    while let Some(event) = server.next_event() {
         match event {
-            ServerEvent::ClientConnected { client_id } => {
-                tracing::debug!("Connected user client id: {}", client_id);
+            ServerEvent::Connected {
+                client_id,
+                player_id: identity,
+            } => {
+                let raw_id = client_id.raw();
+                tracing::debug!("Connected user client id: {}", raw_id);
 
-                if let Some(identity) = transport.identity(client_id) {
-                    if !pending.insert(
-                        client_id,
-                        PendingConnection {
-                            identity,
-                            connected_tick: tick,
-                        },
-                    ) {
-                        reject_connection(server, client_id, tick, "Duplicate connection event")
-                            .await;
-                        pending.take(client_id);
-                    }
-                } else {
-                    tracing::warn!("No authenticated identity found for client {}", client_id);
-                    let error = validation_failed!("identity", "No authenticated identity");
-                    let _ = send_err_message(server, client_id, error, tick).await;
-                    server.disconnect(client_id);
+                if !pending.insert(
+                    raw_id,
+                    PendingConnection {
+                        identity,
+                        connected_tick: tick,
+                    },
+                ) {
+                    reject_connection(server, raw_id, tick, "Duplicate connection event").await;
+                    pending.take(raw_id);
                 }
             }
-            ServerEvent::ClientDisconnected { client_id, reason } => {
-                tracing::debug!("Disconnected user client id: {client_id}, reason: {reason}");
-                pending.take(client_id);
-                handle_player_disconnect(server, &app_state, client_id, tick).await;
+            ServerEvent::Disconnected {
+                client_id, reason, ..
+            } => {
+                let raw_id = client_id.raw();
+                tracing::debug!("Disconnected user client id: {raw_id}, reason: {reason:?}");
+                pending.take(raw_id);
+                handle_player_disconnect(server, &app_state, raw_id, tick).await;
             }
         }
     }
 }
 
 pub async fn handle_connection_hellos(
-    server: &mut RenetServer,
+    server: &mut GameServer,
     app_state: &AppState,
     pending: &mut PendingConnections,
     tick: u64,
     timeout_ticks: u64,
 ) {
-    for client_id in server.clients_id() {
-        let Some(bytes) = server.receive_message(client_id, ServerChannel::Connection) else {
+    for client_id in server.connected_client_ids() {
+        let Some(bytes) = server.receive(client_id, ServerChannel::Connection) else {
             continue;
         };
 
         if server
-            .receive_message(client_id, ServerChannel::Connection)
+            .receive(client_id, ServerChannel::Connection)
             .is_some()
         {
             reject_connection(server, client_id, tick, "Duplicate connection hello").await;
@@ -141,10 +142,10 @@ fn merge_identity(identity: TransportIdentity, hello: ConnectionHello) -> UserDa
     }
 }
 
-async fn reject_connection(server: &mut RenetServer, client_id: u64, tick: u64, reason: &str) {
+async fn reject_connection(server: &mut GameServer, client_id: u64, tick: u64, reason: &str) {
     let error = validation_failed!("connection", reason);
     let _ = send_err_message(server, client_id, error, tick).await;
-    server.disconnect(client_id);
+    server.disconnect(client_id, Instant::now());
 }
 
 #[cfg(test)]

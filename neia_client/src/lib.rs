@@ -8,8 +8,6 @@ mod transport;
 pub use client::Client;
 #[cfg(feature = "steam")]
 pub use config::SteamConnectInfo;
-pub use config::{
-    ClientConfig, ConnectTarget, LocalConnectInfo, NetcodeConnectTarget, RemoteConnectInfo,
-};
+pub use config::{ClientConfig, ConnectTarget, DtlsConnectTarget};
 pub use error::{ClientError, ClientStatus};
 pub use events::{ClientEvent, IncomingBatch};

@@ -2,9 +2,12 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use neia_config::LoadedConfigs;
-use neia_shared::app::{AppConfig, HttpRuntimeConfig, ServerRuntimeConfig, ShutdownRuntimeConfig};
-use neia_shared::game::lobby::LobbyConfig;
-use neia_shared::{ServerError, TransportMode};
+use neia_shared::{
+    ServerError, TransportMode,
+    app::{AppConfig, HttpRuntimeConfig, ServerRuntimeConfig, ShutdownRuntimeConfig},
+    game::lobby::LobbyConfig,
+};
+use sapsan::Certificate;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::{filter::EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -28,7 +31,8 @@ pub struct Args {
 pub struct Config {
     pub args: Args,
     pub app: AppConfig,
-    pub private_key: [u8; 32],
+    /// Ephemeral or loaded ECDSA P-256 certificate used by Sapsan's DTLS 1.3 transport.
+    pub certificate: Certificate,
 }
 
 impl Config {
@@ -44,11 +48,16 @@ impl Config {
         }
         validate_transport(&loaded.app)?;
         init_tracing(&loaded.app)?;
+        let certificate = Certificate::generate_self_signed().map_err(|err| {
+            ServerError::InitializationError(Some(
+                format!("Failed to generate DTLS server certificate: {err}").into(),
+            ))
+        })?;
         Ok((
             Self {
                 args,
                 app: loaded.app,
-                private_key: rand::random(),
+                certificate,
             },
             loaded.game,
         ))

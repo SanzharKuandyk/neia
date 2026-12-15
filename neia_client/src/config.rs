@@ -1,7 +1,6 @@
 use std::net::SocketAddr;
 
-use neia_shared::NetworkConfig;
-use neia_shared::UserData;
+use neia_shared::{JoinGrant, NetworkConfig, UserData};
 
 #[derive(Clone)]
 pub struct ClientConfig {
@@ -11,30 +10,20 @@ pub struct ClientConfig {
 
 #[derive(Debug, Clone)]
 pub enum ConnectTarget {
-    Netcode(NetcodeConnectTarget),
+    Dtls(DtlsConnectTarget),
     #[cfg(feature = "steam")]
     Steam(SteamConnectInfo),
 }
 
 #[derive(Debug, Clone)]
-pub enum NetcodeConnectTarget {
-    Remote(RemoteConnectInfo),
-    Local(LocalConnectInfo),
-}
-
-#[derive(Debug, Clone)]
-pub enum RemoteConnectInfo {
-    Unsecure {
+pub enum DtlsConnectTarget {
+    /// Authenticated join grant returned by the server's HTTP `/token` endpoint.
+    Grant(JoinGrant),
+    /// Direct pinned DTLS connection (used with `--no-auth` servers).
+    Direct {
         server_addr: SocketAddr,
-        protocol_id: u64,
+        fingerprint: [u8; 32],
     },
-    SecureToken(Vec<u8>),
-}
-
-#[derive(Debug, Clone)]
-pub struct LocalConnectInfo {
-    pub server_addr: SocketAddr,
-    pub protocol_id: u64,
 }
 
 #[cfg(feature = "steam")]

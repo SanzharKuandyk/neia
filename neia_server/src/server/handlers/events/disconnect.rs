@@ -1,18 +1,17 @@
-use neia_defaults::deltas::player_left_game::PlayerLeftGame;
-use neia_defaults::deltas::player_left_lobby::PlayerLeftLobby;
-use neia_shared::server::channel::ServerChannel;
-use neia_shared::server::message::MessageTarget;
-use neia_shared::server::response::ServerResponse;
-use renet2::RenetServer;
+use neia_defaults::deltas::{player_left_game::PlayerLeftGame, player_left_lobby::PlayerLeftLobby};
+use neia_shared::server::{
+    channel::ServerChannel, message::MessageTarget, response::ServerResponse,
+};
 
-use crate::AppState;
-use crate::server::sender::send_message;
-use crate::server::session::SessionState;
+use crate::{
+    AppState,
+    server::{sender::send_message, session::SessionState, transport::GameServer},
+};
 
 use super::helpers::push_delta;
 
 pub async fn handle_player_disconnect(
-    server: &mut RenetServer,
+    server: &mut GameServer,
     app_state: &AppState,
     client_id: u64,
     tick: u64,

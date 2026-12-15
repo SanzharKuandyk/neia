@@ -1,15 +1,15 @@
 use std::sync::Arc;
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use neia_shared::ServerError;
-use renet2::RenetServer;
+use neia_shared::{ServerError, server::channel::ServerChannel};
 use tokio::sync::Mutex;
 use tokio::time::Interval;
 
-use crate::AppState;
-use crate::config::metrics::{
-    record_message_handling_latency, record_network_metrics, record_tick_latency,
+use crate::{
+    AppState,
+    config::metrics::{
+        record_message_handling_latency, record_network_metrics, record_tick_latency,
+    },
 };
 
 pub mod handlers;
@@ -25,14 +25,13 @@ pub use state::ServerState;
 
 use self::handlers::events::{PendingConnections, handle_connection_hellos, handle_events};
 use self::handlers::messages::handle_messages;
-use self::transport::ServerTransport;
+use self::transport::GameServer;
 
 pub async fn run(
     app_state: Arc<AppState>,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), ServerError> {
-    let (transport_server, mut transport) = ServerTransport::new(&app_state)?;
-    let server = Arc::new(Mutex::new(transport_server));
+    let server = Arc::new(Mutex::new(GameServer::new(&app_state)?));
 
     tracing::info!(
         "Game server started with {} transport on {}:{}",
@@ -45,13 +44,13 @@ pub async fn run(
     let interval = tokio::time::interval(delta_time);
 
     tokio::select! {
-        _ = tick_loop(interval, server.clone(), delta_time, &mut transport, app_state.clone()) => {},
+        _ = tick_loop(interval, server.clone(), delta_time, app_state.clone()) => {},
         _ = shutdown => tracing::info!("Game server shutting down..."),
     }
 
     {
         let mut server = server.lock().await;
-        transport.disconnect_all(&mut server);
+        server.disconnect_all(Instant::now());
     }
 
     {
@@ -65,15 +64,17 @@ pub async fn run(
     app_state.server_state.client_map.lock().await.clear();
     *app_state.server_state.owner_info.lock().await = Default::default();
     *app_state.server_state.resume_tokens.lock().await = Default::default();
+    if let Ok(mut tickets) = app_state.server_state.join_tickets.lock() {
+        tickets.clear();
+    }
     tracing::info!("Game server has shut down.");
     Ok(())
 }
 
 async fn tick_loop(
     mut interval: Interval,
-    server: Arc<Mutex<RenetServer>>,
+    server: Arc<Mutex<GameServer>>,
     delta_time: Duration,
-    transport: &mut ServerTransport,
     app_state: Arc<AppState>,
 ) {
     let mut tick: u64 = 0;
@@ -92,21 +93,12 @@ async fn tick_loop(
         {
             let mut server = server.lock().await;
 
-            server.update(delta_time);
-
-            if let Err(error) = transport.update(delta_time, &mut server) {
-                tracing::error!("Transport update failed: {}", error);
+            if let Err(error) = server.poll(tick_start) {
+                tracing::error!("Transport poll failed: {}", error);
             }
 
-            record_network_metrics(&server);
-            handle_events(
-                &mut server,
-                transport,
-                app_state.clone(),
-                tick,
-                &mut pending,
-            )
-            .await;
+            record_network_metrics(&server, tick_start);
+            handle_events(&mut server, app_state.clone(), tick, &mut pending).await;
             handle_connection_hellos(&mut server, &app_state, &mut pending, tick, timeout_ticks)
                 .await;
         }
@@ -134,18 +126,14 @@ async fn tick_loop(
             let mut server = server.lock().await;
 
             if !all_deltas.is_empty()
-                && let Err(error) = broadcast_deltas(
-                    &mut server,
-                    tick,
-                    all_deltas,
-                    neia_shared::server::channel::ServerChannel::Gameplay,
-                )
+                && let Err(error) =
+                    broadcast_deltas(&mut server, tick, all_deltas, ServerChannel::Gameplay)
             {
                 tracing::error!("Failed to broadcast deltas: {}", error);
             }
 
-            if let Err(error) = transport.send_packets(&mut server) {
-                tracing::error!(%error, "Transport send failed");
+            if let Err(error) = server.flush(Instant::now()) {
+                tracing::error!(%error, "Transport flush failed");
             }
         }
     }

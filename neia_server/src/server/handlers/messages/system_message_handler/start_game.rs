@@ -5,15 +5,15 @@ use neia_shared::server::DeltaData;
 use neia_shared::server::channel::ServerChannel;
 use neia_shared::server::message::MessageTarget;
 use neia_shared::server::response::ServerResponse;
-use renet2::{ClientId, RenetServer};
 
 use crate::AppState;
 use crate::server::sender::{send_err_message, send_message};
+use crate::server::transport::GameServer;
 
 pub async fn handle_game_start(
-    server: &mut RenetServer,
+    server: &mut GameServer,
     app_state: &Arc<AppState>,
-    client_id: ClientId,
+    client_id: u64,
     tick: u64,
 ) {
     // Grab a snapshot of the current game config for this session

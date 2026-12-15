@@ -13,7 +13,7 @@ errors_channel_memory_bytes = 65536
 connection_channel_memory_bytes = 65536
 
 [transport]
-mode = "netcode"
+mode = "dtls"
 
 [server]
 bind_ip = "127.0.0.1"

@@ -14,7 +14,7 @@ pub use game::{
     GameConfig, GameState, GameTime, LobbyConfig, LobbyPlayer, LobbyState, Player, Team,
 };
 pub use id::EntityId;
-pub use join::{JoinRequest, JoinResponse, JoinSnapshot, ResumeToken, SessionSnapshot};
+pub use join::{JoinGrant, JoinRequest, JoinResponse, JoinSnapshot, ResumeToken, SessionSnapshot};
 pub use server::error::ServerError;
 pub use server::plugin::{Plugin, PluginInfo};
 pub use server::registry::{Registry, RegistryBuilder};

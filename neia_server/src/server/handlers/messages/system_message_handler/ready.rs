@@ -3,15 +3,15 @@ use neia_shared::server::DeltaData;
 use neia_shared::server::channel::ServerChannel;
 use neia_shared::server::message::MessageTarget;
 use neia_shared::server::response::ServerResponse;
-use renet2::RenetServer;
 use uuid::Uuid;
 
 use crate::server::sender::send_message;
 use crate::server::session::SessionState;
 use crate::server::state::ServerState;
+use crate::server::transport::GameServer;
 
 pub async fn handle_ready_msg(
-    server: &mut RenetServer,
+    server: &mut GameServer,
     server_state: &ServerState,
     player_id: Uuid,
     ready: bool,

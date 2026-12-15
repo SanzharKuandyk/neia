@@ -9,7 +9,7 @@ use crate::EntityId;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ServerError {
     // === Network & Protocol Errors ===
-    RenetError(Option<Cow<'static, str>>),
+    TransportError(Option<Cow<'static, str>>),
     InitializationError(Option<Cow<'static, str>>),
     UnexpectedShutdown(Option<Cow<'static, str>>),
 
@@ -74,8 +74,8 @@ impl fmt::Display for ServerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             // Network & Protocol Errors
-            ServerError::RenetError(Some(msg)) => write!(f, "{msg}"),
-            ServerError::RenetError(None) => write!(f, "Renet error occurred."),
+            ServerError::TransportError(Some(msg)) => write!(f, "{msg}"),
+            ServerError::TransportError(None) => write!(f, "Transport error occurred."),
             ServerError::InitializationError(Some(msg)) => write!(f, "{msg}"),
             ServerError::InitializationError(None) => write!(f, "Server initialization failed."),
             ServerError::UnexpectedShutdown(Some(msg)) => write!(f, "{msg}"),

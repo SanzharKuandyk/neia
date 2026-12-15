@@ -1,8 +1,51 @@
-use std::time::Duration;
+use sapsan::{Limits, ReliableOrdered, ReliableUnordered, Unreliable, channels};
+use serde::{Deserialize, Serialize};
 
 use crate::NetworkConfig;
-use renet2::{ChannelConfig, ConnectionConfig, SendType};
-use serde::{Deserialize, Serialize};
+
+const CHANNEL_RECEIVE_BYTES_TOTAL: usize =
+    1024 * 1024 + 1024 * 1024 + 64 * 1024 + 64 * 1024 + 64 * 1024;
+
+channels! {
+    /// Compile-time Sapsan channel layout agreed by both `neia_client` and `neia_server`.
+    pub struct NeiaChannels {
+        GAMEPLAY = 0 => ReliableOrdered {
+            send_slots: 256,
+            send_bytes: 1024 * 1024,
+            max_message_bytes: 256 * 1024,
+            receive_slots: 64,
+            receive_bytes: 1024 * 1024,
+        },
+        SNAPSHOTS = 1 => ReliableUnordered {
+            send_slots: 64,
+            send_bytes: 1024 * 1024,
+            max_message_bytes: 256 * 1024,
+            receive_slots: 32,
+            receive_bytes: 1024 * 1024,
+        },
+        CHAT = 2 => Unreliable {
+            send_slots: 64,
+            send_bytes: 64 * 1024,
+            max_message_bytes: 4 * 1024,
+            receive_slots: 32,
+            receive_bytes: 64 * 1024,
+        },
+        ERRORS = 3 => Unreliable {
+            send_slots: 64,
+            send_bytes: 64 * 1024,
+            max_message_bytes: 4 * 1024,
+            receive_slots: 32,
+            receive_bytes: 64 * 1024,
+        },
+        CONNECTION = 4 => ReliableOrdered {
+            send_slots: 16,
+            send_bytes: 64 * 1024,
+            max_message_bytes: 4 * 1024,
+            receive_slots: 16,
+            receive_bytes: 64 * 1024,
+        },
+    }
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ServerChannel {
@@ -16,60 +59,26 @@ pub enum ServerChannel {
 impl From<ServerChannel> for u8 {
     fn from(channel: ServerChannel) -> u8 {
         match channel {
-            ServerChannel::Gameplay => 0,
-            ServerChannel::Snapshots => 1,
-            ServerChannel::Chat => 2,
-            ServerChannel::Errors => 3,
-            ServerChannel::Connection => 4,
+            ServerChannel::Gameplay => NeiaChannels::GAMEPLAY,
+            ServerChannel::Snapshots => NeiaChannels::SNAPSHOTS,
+            ServerChannel::Chat => NeiaChannels::CHAT,
+            ServerChannel::Errors => NeiaChannels::ERRORS,
+            ServerChannel::Connection => NeiaChannels::CONNECTION,
         }
     }
 }
 
-pub const UDP_SOCKET_ID: u8 = 0;
-
-pub fn connection_config(network: &NetworkConfig) -> ConnectionConfig {
-    let channels = vec![
-        ChannelConfig {
-            channel_id: ServerChannel::Gameplay.into(),
-            max_memory_usage_bytes: network.gameplay_channel_memory_bytes,
-            send_type: SendType::ReliableOrdered {
-                resend_time: Duration::from_millis(network.resend_time_ms),
-            },
-        },
-        ChannelConfig {
-            channel_id: ServerChannel::Snapshots.into(),
-            max_memory_usage_bytes: network.snapshots_channel_memory_bytes,
-            send_type: SendType::ReliableUnordered {
-                resend_time: Duration::from_millis(network.resend_time_ms),
-            },
-        },
-        ChannelConfig {
-            channel_id: ServerChannel::Chat.into(),
-            max_memory_usage_bytes: network.chat_channel_memory_bytes,
-            send_type: SendType::Unreliable {
-                ordered_reliable_substrate: false,
-            },
-        },
-        ChannelConfig {
-            channel_id: ServerChannel::Errors.into(),
-            max_memory_usage_bytes: network.errors_channel_memory_bytes,
-            send_type: SendType::Unreliable {
-                ordered_reliable_substrate: false,
-            },
-        },
-        ChannelConfig {
-            channel_id: ServerChannel::Connection.into(),
-            max_memory_usage_bytes: network.connection_channel_memory_bytes,
-            send_type: SendType::ReliableOrdered {
-                resend_time: Duration::from_millis(network.resend_time_ms),
-            },
-        },
-    ];
-
-    ConnectionConfig {
-        ack_config: Default::default(),
-        available_bytes_per_tick: network.available_bytes_per_tick,
-        server_channels_config: channels.clone(),
-        client_channels_config: channels,
+/// Computes per-connection Sapsan byte budgets from the runtime [`NetworkConfig`].
+pub fn connection_limits(network: &NetworkConfig) -> Limits {
+    let configured_bytes = network
+        .gameplay_channel_memory_bytes
+        .saturating_add(network.snapshots_channel_memory_bytes)
+        .saturating_add(network.chat_channel_memory_bytes)
+        .saturating_add(network.errors_channel_memory_bytes)
+        .saturating_add(network.connection_channel_memory_bytes);
+    Limits {
+        send_bytes: configured_bytes.max(CHANNEL_RECEIVE_BYTES_TOTAL),
+        receive_bytes: configured_bytes.max(CHANNEL_RECEIVE_BYTES_TOTAL),
+        ..Limits::default()
     }
 }

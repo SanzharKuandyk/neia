@@ -4,13 +4,13 @@ use neia_shared::server::DeltaData;
 use neia_shared::server::channel::ServerChannel;
 use neia_shared::server::message::MessageTarget;
 use neia_shared::server::response::ServerResponse;
-use renet2::RenetServer;
 
 use crate::server::sender::send_message;
 use crate::server::state::ServerState;
+use crate::server::transport::GameServer;
 
 pub async fn handle_add_team(
-    server: &mut RenetServer,
+    server: &mut GameServer,
     server_state: &ServerState,
     team_name: String,
     tick: u64,

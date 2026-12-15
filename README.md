@@ -5,7 +5,7 @@ Change it as much as you want. Core idea that I wanted to abstract out server an
 and add support for modding/overrides (though it's not that clean or simple).
 Mostly Ai-assisted with my view on things and how they should work, reviewed by me.
 
-Built on [Renet2](https://github.com/UkoeHB/renet2) + [axum](https://github.com/tokio-rs/axum), with optional Steam Networking Sockets transport.
+Built on [Sapsan](../sapsan) (DTLS 1.3 over UDP) + [axum](https://github.com/tokio-rs/axum), with optional Steam Networking Sockets transport.
 
 ## Crate structure
 
@@ -13,7 +13,7 @@ Built on [Renet2](https://github.com/UkoeHB/renet2) + [axum](https://github.com/
 neia_shared/   - shared types, config schemas, messages, deltas, registry contracts
 neia_config/   - config loading from configs/
 neia_mod/      - lightweight mod manifest scanning
-neia_client/   - runtime-selectable Renet2 Netcode/Steam client wrapper
+neia_client/   - runtime-selectable Sapsan DTLS/Steam client wrapper
 neia_defaults/ - built-in core plugin with lobby messages and deltas
 neia_logic/    - your game logic
 neia_server/   - authoritative server
@@ -28,11 +28,11 @@ Runtime config lives under `configs/`:
 
 Both client and server should read from the same config source instead of duplicating transport settings.
 
-Transport defaults to netcode:
+Transport defaults to DTLS 1.3:
 
 ```toml
 [transport]
-mode = "netcode"
+mode = "dtls"
 # steam_app_id = 480
 ```
 
@@ -47,14 +47,12 @@ Steam mode uses the logged-in Steam client as a listen host. Clients connect dir
 Client connection targets use one public API:
 
 ```rust,ignore
-use neia_client::{
-    ConnectTarget, LocalConnectInfo, NetcodeConnectTarget,
-};
+use neia_client::{ConnectTarget, DtlsConnectTarget};
 
-let netcode = ConnectTarget::Netcode(NetcodeConnectTarget::Local(LocalConnectInfo {
+let direct = ConnectTarget::Dtls(DtlsConnectTarget::Direct {
     server_addr: "127.0.0.1:5000".parse()?,
-    protocol_id: 2,
-}));
+    fingerprint: server_fingerprint,
+});
 
 #[cfg(feature = "steam")]
 let steam = ConnectTarget::Steam(neia_client::SteamConnectInfo {
@@ -63,15 +61,13 @@ let steam = ConnectTarget::Steam(neia_client::SteamConnectInfo {
 });
 ```
 
-Upgrade both peers together when migrating from Renet. The sample configuration uses protocol ID 2.
-
 ## Joining a session
 
 Teams are off by default. With `lobby.teams_enabled = true`, the server creates numbered teams when the lobby opens. It uses `min_teams` for the initial count and `max_teams` as the limit. A player can request a team ID or let the server choose the least populated team with an open slot. With teams disabled, the server clears team preferences.
 
-For secure Netcode, post a JSON `JoinRequest` to `/connect`, for example `{"name":"Alex"}`. Deserialize the reply as `neia_shared::JoinResponse` and pass it to `Client::connect_with_grant(network, &grant)`. Store the private `resume_token` and include it with the next join request to reclaim the server-issued player ID. Use HTTPS for remote token requests.
+For DTLS admission, post a JSON `JoinRequest` to `/connect`, for example `{"name":"Alex"}`. Deserialize the reply as `neia_shared::JoinResponse` and pass it to `Client::connect_with_grant(network, &grant)`. Store the private `resume_token` and include it with the next join request to reclaim the server-issued player ID. Use HTTPS for remote token requests.
 
-The server accepts one active connection per player. After disconnect, the token remains valid for `server.resume_window_seconds` (300 by default). Disconnect releases the player's slot and removes their character from the session. Tokens live in server memory. Steam uses the platform identity when a player returns. Local and explicitly unauthenticated Netcode use the supplied client identity.
+The server accepts one active connection per player. After disconnect, the token remains valid for `server.resume_window_seconds` (300 by default). Disconnect releases the player's slot and removes their character from the session. Tokens and single-use DTLS admission tickets live in server memory. Steam uses the platform identity when a player returns. Running with `--no-auth` accepts direct DTLS connections using the supplied client identity.
 
 Once admitted, the client receives `ClientEvent::Joined { tick, snapshot }`. Use the snapshot to initialize the local roster and session state, then apply the delta batches from the same poll in order. The snapshot includes the assigned player identity, teams, and either lobby readiness or current game players. A game plugin can register a `GameSnapshotWriter` through `RegistryBuilder::register_game_snapshot` to add a player-specific delta to the initial batch.
 

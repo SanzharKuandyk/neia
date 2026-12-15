@@ -1,3 +1,5 @@
+use std::net::SocketAddr;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -17,9 +19,17 @@ pub struct JoinRequest {
     pub resume_token: Option<ResumeToken>,
 }
 
+/// Connection material encoded inside [`JoinResponse::token`] for Sapsan DTLS.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinGrant {
+    pub server_addr: SocketAddr,
+    pub fingerprint: [u8; 32],
+    pub credential: Vec<u8>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct JoinResponse {
-    /// Hex-encoded Netcode connection token.
+    /// Hex-encoded postcard [`JoinGrant`] for establishing a pinned DTLS connection.
     pub token: String,
     pub user: UserData,
     pub resume_token: ResumeToken,
